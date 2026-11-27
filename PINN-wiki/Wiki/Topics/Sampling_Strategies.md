@@ -1,20 +1,12 @@
-# Topic: Sampling Strategies
+# [LEGACY / LITERATURE] Sampling Strategies
 
-Sampling is the process of selecting points in the domain where the PDE residual (Physical Loss) is evaluated.
+> [!NOTE] Stato nel Codebase (`final_roll/`)
+> Le strategie Sobol/Halton/SAR/`torch.cdist` documentate qui riguardano i primi prototipi in `Prep-tests/` (`Heat2D/`) e la letteratura ([[Sharma_et_al_Hyperparameter_Selection]]). Il solver di produzione Four-Roll Mill (`final_roll/src/utils.py`) **non** usa campionamento quasi-casuale: utilizza direttamente il **100% dei nodi della mesh FEM COMSOL** (da `5k` a `125k`) con matching dei contorni via `cKDTree`.
 
-## Quasi-random Sampling (Sobol/Halton)
-Unlike uniform random sampling, low-discrepancy sequences like **Sobol** and **Halton sequences** are designed to cover the domain more uniformly.
-- **Benefit**: Faster convergence of the training loss and better accuracy with fewer points (as discussed in [[Sharma_et_al_Hyperparameter_Selection]]).
-- **Halton Sequence**: Specifically effective for boundary and domain sampling in heat transfer problems.
-
-## Spatially Adaptive Refinement (SAR)
-A dynamic sampling method that increases point density in regions with high PDE residuals.
-- **Goal**: Focused learning on high-error areas.
-
-## Management of Overlaps and Boundaries
-- **Duplicate Prevention**: Use `torch.unique` on boundary points.
-- **Distance Check**: Verify minimum distance (e.g., $10^{-4}$) using `torch.cdist`.
-- **Safety Margin**: Synchronize internal point generation with boundary margins.
+## Quasi-random Sampling (Sobol / Halton) & SAR (`Prep-tests/`)
+- **Sobol / Halton sequences**: Low-discrepancy sequences used in `Prep-tests/Heat2D/` for uniform interior coverage.
+- **Spatially Adaptive Refinement (SAR)**: Dynamic sampling increasing collocation density where PDE residuals are largest.
+- **Overlap Management**: `torch.unique` and `torch.cdist` distance checks on synthetic boundary points.
 
 ## References
-- See [[Note_01_Framework]] for implementation details.
+- [[Sharma_et_al_Hyperparameter_Selection]], [[Mesh_Convergence_Protocol]]

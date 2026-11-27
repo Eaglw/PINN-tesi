@@ -46,7 +46,6 @@ Ogni passaggio di backward propaga le derivate attraverso 8 layer lineari con mo
 # [Proposta A] Disabilitazione globale TF32 per preservare IEEE-754 FP32 (23-bit mantissa)
 torch.backends.cuda.matmul.allow_tf32 = False
 torch.backends.cudnn.allow_tf32 = False
-torch.set_float32_matmul_precision("highest")
 ```
 
 ### Proposta [B]: Adam EPS Differenziato ($10^{-8}$ Rete, $10^{-15}$ Parametri Fisici)
@@ -64,20 +63,8 @@ In questo modo, $\sqrt{\hat{v}_t}$ rimane dominante rispetto a $\epsilon_{\text{
 ADAM_EPS = getattr(builtins, "ADAM_EPS", 1e-8)
 ADAM_EPS_PHYS = getattr(builtins, "ADAM_EPS_PHYS", 1e-15)
 
-net_params = [p for p in model.parameters() if p.requires_grad]
-groups = [{"params": net_params, "lr": BASE_LR, "eps": ADAM_EPS}]
-
-if physics.inverse_mode:
-    phys_params = physics.get_phase2_params() if is_phase2 else [physics._raw_lam, physics._raw_mu_p]
-    phys_params = [p for p in phys_params if p.requires_grad]
-    if phys_params:
-        groups.append({
-            "params": phys_params,
-            "lr": BASE_LR * PARAM_LR_FACTOR,
-            "eps": ADAM_EPS_PHYS,
-            "weight_decay": 0.0
-        })
-
+# Fase 1: 2 gruppi (net_params a BASE_LR, phys_params_ph1 [_raw_lam, _raw_mu_p, _raw_alpha, _raw_eps] con weight_decay=0.0)
+# Fase 2: 3 gruppi (model_p a BASE_LR, model_psi a 0.1*BASE_LR, phys_params_ph2 a BASE_LR*PARAM_LR_FACTOR con ADAM_EPS_PHYS)
 optimizer = torch.optim.Adam(groups, eps=ADAM_EPS)
 ```
 
@@ -138,22 +125,13 @@ L'equazione stazionaria di bilancio della quantità di moto in 2D (Navier-Stokes
 $$\mathbf{R}_{\text{mom}} = \rho (\mathbf{u} \cdot \nabla)\mathbf{u} + \nabla p - \mu_s \nabla^2 \mathbf{u} - \nabla \cdot \boldsymbol{\tau} = \mathbf{0}$$
 L'analisi dimensionale delle singole componenti rivela:
 $$[\nabla p] = \frac{\text{Pa}}{\text{m}}, \qquad [\mu_s \nabla^2 \mathbf{u}] = (\text{Pa}\cdot\text{s})\frac{\text{m/s}}{\text{m}^2} = \frac{\text{Pa}}{\text{m}}, \qquad [\nabla \cdot \boldsymbol{\tau}] = \frac{\text{Pa}}{\text{m}}$$
-La scala fisica caratteristica di variazione spaziale delle forze per unità di volume nel dominio dimensionale del 4-roll mill ($H_{ref} = 0.05\text{ m}$, $U_{ref} = 1.0\text{ m/s}$, $\eta_0 = 1.0\text{ Pa}\cdot\text{s}$) è:
-$$\text{scale}_{mom} = \frac{\eta_0 U_{ref}}{H_{ref}^2} = \frac{1.0 \times 1.0}{0.05^2} = 400.0 \text{ Pa/m}$$
-Elevando al quadrato il residuo non scalato per la MSE loss:
-$$\text{scale}_{mom}^2 = (400.0)^2 = 1.6 \times 10^5 \text{ Pa}^2/\text{m}^2$$
-Nel codice dimensionale non scalato, la loss del momento partiva da valori $\sim 1.6 \times 10^5$. Con un peso $W_{mom} = 1.0$, il residuo di momento pesava **$160.000$ volte più della loss sui dati di velocità** ($O(U^2) \sim 1$). Di conseguenza, l'ottimizzatore distruggeva la cinematica di Fase 1 nel tentativo disperato di azzerare il momento.
+Nel dominio del 4-roll mill (raggio rullo $H_{\text{ref}} = 0.005\text{ m}$, lato cavità $H_{\text{coord}} = 0.05\text{ m}$, $\eta_0 = 2.0\text{ Pa}\cdot\text{s}$), se si valutano i residui in unità dimensionali si ottengono scale dell'ordine di $10^2\text{--}10^3\text{ Pa/m}$ (loss quadratica $\sim 10^5$), mentre nei codici adimensionali (`final_roll/src/physics.py`) la normalizzazione per $\tau_{\text{ref}} = \eta_0 U_{\text{ref}} / H_{\text{ref}}$ rende i residui nativamente $\mathcal{O}(1)$.
 
-#### Rettifica Fondamentale: Codice Dimensionale vs Script Già Adimensionali (2026-09-09)
+#### Rettifica Fondamentale: Codice Dimensionale vs Script Adimensionali (2026-09-09)
 Un'analisi rigorosa della catena di normalizzazione dimostra che:
-1. **Formulazione in `src/physics.py`**: le coordinate e i campi sono già normalizzati, e l'helper `self._grad` include internamente il fattore di conversione spaziale $H_{ref}/H_{coord}$, operando già nello spazio adimensionale $\tilde{\mathbf{x}} = \mathbf{x}/H_{ref}$. Il residuo di Navier-Stokes calcolato nel numeratore di `physics.py` è dunque **già nativamente adimensionale e di ordine $\mathcal{O}(0.1 - 1.0)$**. La divisione per $\text{scale}_{mom} = \frac{\eta_0 U_{ref}}{H_{coord}^2} \approx 3.333$ (introdotta recependo la raccomandazione di Claude) riduceva artificialmente la loss del momento di $(3.333)^2 \approx 11.1$ volte, depotenziando il peso effettivo del vincolo fisico rispetto a quello nominale. Tale fattore è stato rimosso, fissando `scale_mom = 1.0`.
-2. **Formulazione Già Adimensionale (`kaggle_run_inverse_mls.py`, `kaggle_run_direct_checkpoint_precomputed.py`)**: le coordinate $x_{nd} \in [0, 1]$ e i campi $u_{nd}, p_{nd}, \boldsymbol{\tau}_{nd} \in [-1, 1]$ sono **già adimensionali a monte**. In tale sistema di riferimento, il residuo di Navier-Stokes è:
-   $$\mathbf{R}_{nd} = Re_{eff} (\mathbf{u}_{nd} \cdot \nabla_{nd})\mathbf{u}_{nd} + \nabla_{nd} p_{nd} - \mu_s^* s \nabla_{nd}^2 \mathbf{u}_{nd} - \nabla_{nd} \cdot \boldsymbol{\tau}_{nd}$$
-   ed è **intrinsecamente di ordine $\mathcal{O}(1)$**. Dividere un residuo adimensionale per $400.0$ riduce il residuo a $2.5 \times 10^{-3}$, comprime la loss a $\sim 10^{-8}$ e riduce i gradienti dei parametri fisici a $10^{-11}$. Ciò congela completamente l'ottimizzazione Adam e fa abortire prematuramente L-BFGS. In tutti gli script vige ora la regola categorica: **$\text{scale}_{mom} = 1.0$**.
-3. **Fattore Geometrico del Laplaciano $s = H_{ref} / H_{coord} = 0.10$**: nello spazio $[0, 1]$, le derivate prime scalano come $1/H_{coord}$, mentre il Laplaciano scala come $1/H_{coord}^2$. Dividendo per la scala naturale del gradiente di pressione $\frac{\eta_0 U_{ref}}{H_{ref} H_{coord}}$, il coefficiente del Laplaciano diventa:
-   $$\frac{\mu_s \frac{U_{ref}}{H_{coord}^2}}{\frac{\eta_0 U_{ref}}{H_{ref} H_{coord}}} = \frac{\mu_s}{\eta_0} \frac{H_{ref}}{H_{coord}} = \mu_s^* \cdot s$$
-   dove $s = \frac{0.005\text{ m}}{0.05\text{ m}} = 0.10$. Se si omette il fattore geometrico $s=0.10$, l'ottimizzatore calibra il residuo con un Laplaciano 10 volte troppo forte, facendo collassare $\mu_s \to 0.010\text{ Pa}\cdot\text{s}$ anziché il valore reale $0.100\text{ Pa}\cdot\text{s}$.
-4. **Proibizione del Gradient Clipping nella `closure()` di L-BFGS**: l'esecuzione di `clip_grad_norm_` all'interno della closure altera la norma del gradiente valutata dalla line search `strong_wolfe`, violando le condizioni di curvatura e Armijo-Wolfe. L-BFGS abortisce istantaneamente al passo 1. Il clipping va impiegato **esclusivamente in Adam**.
+1. **Formulazione in `final_roll/src/physics.py`**: le coordinate normalizzate in $[0,1]^2$ e i campi adimensionali vengono scalati dall'helper `self._grad` tramite il fattore geometrico $H_{\text{ref}}/H_{\text{coord}} = 0.10$, operando già nello spazio adimensionale $\mathbf{x}^* = \mathbf{x}/H_{\text{ref}}$. Il residuo di Navier-Stokes è dunque **nativamente adimensionale** e `scale_mom = 1.0`.
+2. **Script Standalone Archiviati/Experimental**: negli script legacy MLS/precomputati (poi rimossi da `final_roll/`) vigeva la stessa regola `scale_mom = 1.0` con prefattore geometrico $s = H_{\text{ref}}/H_{\text{coord}} = 0.10$ sul Laplaciano $\mu_s^* \cdot s \cdot \nabla_{\text{net}}^2 \mathbf{u}^*$. *(Nota: lo script sperimentale `scratch/train_phase2_evss_ab.py` conserva tuttora `SCALE_MOM = 400.0` dimensionale e una chiamata a `clip_grad_norm_` nella closure.)*
+3. **Proibizione del Gradient Clipping nella `closure()` di L-BFGS**: nei solver di produzione `final_roll/src/train.py`, l'esecuzione di `clip_grad_norm_` è limitata **esclusivamente ad Adam**; chiamarlo dentro `closure()` altera la norma del gradiente valutata da `strong_wolfe` facendo fallire la line search.
 
 ### Proposta [AB]: Ancoraggio Hard Algebrico della Pressione in `CombinedModel`
 Nel problema idrodinamico incomprimibile con condizioni di velocità al contorno (senza trazioni imposte), la pressione è definita solo a meno di una costante additiva arbitraria:
@@ -166,34 +144,23 @@ L'**Ancoraggio Hard Algebrico** elimina il modo nullo direttamente nel grafo di 
 $$\boxed{p(\mathbf{x}) = p_{\text{scale}} \cdot (\hat{p}(\mathbf{x}) - \hat{p}(\mathbf{x}_0)) + p_{\text{ref}}}$$
 dove:
 - $\hat{p}(\mathbf{x}) = \text{model\_p}(\mathbf{x}) \in \mathbb{R}$ è l'output adimensionale della rete;
-- $\mathbf{x}_0$ è il tensore buffer registrato contenente le coordinate del punto di ancoraggio fisso (es. $[1.0, 1.0]$ nello spazio $[-1, 1]$);
-- $p_{\text{ref}}$ è il valore scalare di pressione di riferimento nel punto $\mathbf{x}_0$;
-- $p_{\text{scale}}$ è il fattore di scala globale della pressione ($p_{\text{scale}} \approx 50.0$).
+- $\mathbf{x}_0$ è il tensore buffer registrato contenente le coordinate normalizzate in $[0, 1]^2$ del punto di ancoraggio fisso estratto da `PressurePoint`/`Walls` (`src/utils.py`);
+- $p_{\text{ref}}^*$ è il valore scalare adimensionale di pressione di riferimento nel punto $\mathbf{x}_0$;
+- $p_{\text{scale}}$ è il fattore di scala massimo della pressione adimensionale nel dataset (dinamico per ciascun fluido).
 
 **Proprietà matematiche**:
 1. **Esattezza identica**: $p(\mathbf{x}_0) \equiv p_{\text{scale}}(\hat{p}(\mathbf{x}_0) - \hat{p}(\mathbf{x}_0)) + p_{\text{ref}} = 0 + p_{\text{ref}} \equiv p_{\text{ref}}$ con residuo esattamente pari a $0.0$ per qualsiasi peso $\theta_p$ e a qualsiasi epoca.
 2. **Invarianza del gradiente**: $\nabla p(\mathbf{x}) = p_{\text{scale}} \nabla \hat{p}(\mathbf{x})$, poiché $\hat{p}(\mathbf{x}_0)$ è costante rispetto a $\mathbf{x}$.
 3. **Eliminazione iperparametro**: la soft loss puntuale per `PressurePoint` in `physics.boundary_loss` viene completamente disattivata (`pass`), azzerando le instabilità di calibrazione dei pesi $W_{BC}$.
 
-### Proposta [AC]: Riparametrizzazione in $\mu_{tot}$ e Barriera Softplus per $\mu_s$
-Nel problema stazionario di Fase 2 con $\boldsymbol{\tau}$ congelato da Fase 1, sia $\boldsymbol{\tau}_{\text{froz}} = \boldsymbol{\tau}_{\text{true}} + \delta \boldsymbol{\tau}$ lo sforzo polimerico congelato. La componente di errore dominante di Fase 1 risiede nella parte newtoniana del polimero:
-$$\delta \boldsymbol{\tau} \approx 2 \delta \mu_p \mathbf{D}$$
-Sostituendo nel bilancio della quantità di moto e ricordando che $\nabla \cdot (2\mathbf{D}) = \Delta \mathbf{u}$:
-$$\mathbf{R}_{\text{mom}} = \rho (\mathbf{u}\cdot\nabla)\mathbf{u} + \nabla p - (\mu_s + \delta \mu_p)\Delta \mathbf{u} - \nabla \cdot \boldsymbol{\tau}_{\text{true}}$$
-Qualsiasi procedura di stima che minimizza il residuo di Navier-Stokes soddisfa l'accoppiamento:
-$$\hat{\mu}_s = \mu_s^{\text{true}} - \delta \mu_p \iff \hat{\mu}_s + \hat{\mu}_{p,F1} = \mu_{tot}^{\text{true}}$$
-Nel nostro fluido:
-$$\mu_{tot}^{\text{true}} = 1.0 \text{ Pa}\cdot\text{s}, \qquad \mu_p^{\text{true}} = 0.9 \text{ Pa}\cdot\text{s}, \qquad \mu_s^{\text{true}} = 0.1 \text{ Pa}\cdot\text{s} \implies \frac{\mu_p}{\mu_s} = 9.0$$
-Un piccolo errore dell'1% nella stima di $\mu_p$ in Fase 1 ($+0.009\text{ Pa}\cdot\text{s}$) produce un **errore del 9% su $\mu_s$** ($-0.009\text{ Pa}\cdot\text{s}$). Se Fase 1 sovrastima $\mu_p$ di oltre il 10%, l'ottimizzazione diretta di $\mu_s$ precipita verso valori negativi, provocando instabilità e crash numerico.
+### Proposta [AC]: Riparametrizzazione Fase 2 ($\mu_{tot}$ vs `_raw_mu_s_phase2` Log-Space)
+Nel problema stazionario di Fase 2 con $\boldsymbol{\tau}$ congelato da Fase 1, l'errore su $\mu_p$ in Fase 1 ($\delta\mu_p$) tende a trasferirsi su $\mu_s$ secondo $\hat{\mu}_s + \hat{\mu}_{p,F1} = \mu_{tot}^{\text{true}}$ (accentuato quando $\mu_p/\mu_s \gg 1$).
 
-La soluzione consiste nel riparametrizzare l'inversione sulla **viscosità totale** $\mu_{tot}$, grandezza robustamente vincolata dalla dissipazione idrodinamica globale:
-$$\mu_{tot} = \text{guess}\_\mu_{tot} \cdot \exp(r_{\mu_{tot}}), \qquad r_{\mu_{tot}} \in \mathbb{R}$$
-La viscosità del solvente $\mu_s$ viene quindi derivata tramite la trasformazione softplus con parametro di acutezza $\beta = 20.0$:
-$$\boxed{\mu_s = \text{softplus}(\mu_{tot} - \mu_{p,F1}, \beta=20.0) = \frac{1}{20} \ln\left(1 + e^{20(\mu_{tot} - \mu_{p,F1})}\right)}$$
-**Vantaggi**:
-1. **Positività rigorosa**: $\mu_s > 0$ per ogni valore reale di $r_{\mu_{tot}}$.
-2. **Comportamento asintotico**: per $(\mu_{tot} - \mu_{p,F1}) > 0.05$, $\text{softplus}(x, 20) \to x$ con scarto inferiore a $10^{-4}$.
-3. **Differenziabilità globale**: l'autograd propaga gradienti regolari lungo $\mu_{tot}$ senza discontinuità di clamping.
+> [!NOTE] Implementazione Reale nel Core Codebase vs `scratch/`
+> - **`final_roll/src/physics.py` (Core Codebase)**: Sebbene sia presente il flag `USE_MU_TOT_PARAM = True` e un attributo dormiente `_raw_mu_tot`, `enable_phase2_mu_tot()` **non implementa la barriera `softplus(..., beta=20.0)`** (nonostante alcuni commenti residui in `train.py`/`physics.py`). In `physics.py`, la Fase 2 ottimizza direttamente **`_raw_mu_s_phase2` in log-space** ($\mu_s = \text{guess}\_\mu_s \cdot \exp(r_{\mu_s,\text{ph2}})$, garantendo comunque $\mu_s > 0$) e calcola poi $\mu_{\text{tot}} = \mu_p^{\text{frozen}} + \mu_s$.
+> - **`scratch/train_phase2_evss_ab.py` (Solo Script EVSS)**: La formulazione teorica con ottimizzazione diretta su $\mu_{\text{tot}} = \text{guess}\_\mu_{\text{tot}} \exp(r_{\mu_{\text{tot}}})$ e derivazione $\mu_s = \operatorname{softplus}(\mu_{\text{tot}} - \mu_{p,F1}, \beta=20.0)$ è stata implementata esclusivamente nello script di confronto EVSS in `scratch/`.
+
+*(Inoltre, come dimostrato in [[Solvent_Viscosity_Non_Identifiability]], in assenza di misure di coppia/pressione $\mu_s$ resta strutturalmente non identificabile nel Four-Roll Mill; pertanto nei main script di produzione attuali la Fase 2 è disattivata di default `0+0`.)*
 
 ### Proposta [AE]: Diagnostica Preventiva di Hodge-Leray $\rho_{id}$ e CRLB
 Decomponendo lo spazio $L^2(\Omega)^2$ nei sottospazi ortogonali solenoidale ($\mathcal{H}$) e dei gradienti ($\mathcal{G} = \{\nabla q\}$), l'equazione di Navier-Stokes si esprime come:
@@ -244,9 +211,13 @@ optimizer_lbfgs = torch.optim.LBFGS(
 
 ---
 
-## 4. Architettura della Suite di Script per Fase 2
+## 4. [ARCHIVED / PHASE 2 LEGACY] Suite Storica di Script per Fase 2 (Settembre 2026)
 
-Per validare e confrontare in parallelo le differenti formulazioni su cluster eterogenei (PC Maurizio, Kaggle, PC Personale), è stata sviluppata una suite di 4 script dedicati:
+> [!WARNING] Stato Attuale della Suite
+> Questa sezione documenta l'architettura comparativa di **settembre 2026** dedicata al tuning della Fase 2:
+> - **`final_roll/train_4roll_main_mauri.py` [R2]**: oggi esegue **solo la Fase 1 da zero** (`40k Adam + 10k L-BFGS`, `BASE_LR = 2.5e-3`, `ADAM_EPOCHS_PHASE2 = 0`, `USE_LBFGS_PHASE2 = False`) su Giesekus 52k.
+> - **`kaggle_run_inverse_mls.py` [R3]** e **`kaggle_run_direct_checkpoint_precomputed.py` [R4]**: **rimossi** dal repository durante la pulizia (`train_direct_kaggle.py` è l'attuale solver diretto accoppiato).
+> - **`scratch/train_phase2_evss_ab.py` [R5]**: archiviato in `scratch/` (punta a path legacy pre-`L-P-S-A-E_M`).
 
 ```mermaid
 graph TD
@@ -263,7 +234,7 @@ graph TD
   1. Caricamento pesi dal checkpoint di Fase 1 `checkpoint_inverso_fase1_L{lam}-P{mup}-S{mus}-A{alpha}-E{eps}_M{mesh}_40k+10k.pth`.
   2. Inizializzazione `CombinedModel` con `tau_scale` vettoriale `(1, 3)` e ancoraggio hard $p(\mathbf{x}_0) = p_{ref}$.
   3. Diagnostica preventiva di identificabilità di Hodge-Leray $\rho_{id}$.
-  4. Fase 2 Adam (20.000 epoche): `model_psi` mobile controllato (`lr = 1e-4`), `model_p` mobile (`lr = 1e-3`), `_raw_mu_tot` mobile (`lr = 1e-4`, `eps = 1e-15`), `model_tau` rigidamente congelato.
+  4. Fase 2 Adam (20.000 epoche, setup storico): `model_psi` mobile controllato (`lr = 2.5e-4`), `model_p` mobile (`lr = 2.5e-3`), `_raw_mu_s_phase2` (`eps = 1e-15`), `model_tau` rigidamente congelato.
   5. Transizione a FP64 con guard buffer `assert_fp64_integrity`.
   6. Fase 2 L-BFGS (2.000 iterazioni): `history_size = 300`, `strong_wolfe`, `tolerance = 1e-16`.
 

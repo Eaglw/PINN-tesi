@@ -18,7 +18,7 @@ This paper provides a systematic evaluation of PINN hyperparameters focusing on 
 - **Architecture**: Standard Feedforward (FCNN) outperformed Modified Fourier Neural Networks (MFNN) for these specific discontinuous problems due to MFNN's susceptibility to spectral bias in some contexts.
 
 ## Advanced Techniques
-- **Signed Distance Function (SDF)**: Crucial for problems with discontinuous BCs. SDFs weight points near discontinuities less, preventing the optimizer from getting stuck on sharp transitions.
+- **Signed Distance Function (SDF)**: Crucial for problems with discontinuous BCs (e.g., sharp boundary corners). An SDF $d(\mathbf{x})$ measures Euclidean distance from the discontinuity; weighting the residual by $\min(1, d(\mathbf{x})/\delta)$ or $1 - e^{-\alpha d(\mathbf{x})}$ dampens loss spikes near singular corners *(literature technique from Sharma et al.; not used in `final_roll/`)*.
 - **Integral Loss Formulation**: Scaling loss terms by the domain/boundary volume (length/area) ensures that term contributions are balanced, preventing interior points from overwhelming the loss.
 - **Quasi-random Sampling**: Using **Halton sequences** instead of uniform random sampling leads to faster convergence and better domain coverage with fewer points.
 - **Adaptive Activation**: Employing trainable coefficients at the neuron level accelerates convergence.
@@ -30,5 +30,5 @@ This paper provides a systematic evaluation of PINN hyperparameters focusing on 
 
 ## Related
 - **Topics**: [[Activation_Functions]], [[Sampling_Strategies]], [[PINN_Fundamentals]]
-- **Methods**: [[SDF_for_Discontinuities]], [[Integral_Loss_Scaling]]
+- **Methods**: [[Integral_Loss_Scaling]]
 - **Systems**: [[Heat2D_Analysis]]

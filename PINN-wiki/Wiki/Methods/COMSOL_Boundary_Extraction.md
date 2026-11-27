@@ -1,30 +1,33 @@
-# COMSOL Boundary Extraction
+# Method: COMSOL Boundary Extraction
 
 ## Overview
-Questa pagina documenta la procedura passo-passo per definire e nominare i diversi confini (Boundary Conditions - BC) all'interno di un modello COMSOL Multiphysics. Questo passaggio è fondamentale per rendere i confini facilmente identificabili ed esportabili in fase di pre-processing dei dati per le Physics-Informed Neural Networks (PINNs).
+Questa pagina documenta sia la procedura di definizione dei confini in **COMSOL Multiphysics** tramite Selezioni Esplicite, sia la pipeline Python implementata in `final_roll/src/utils.py` (`_extract_boundary_groups`) per estrarre i gruppi al contorno della geometria **Four-Roll Mill** dai file `.mphtxt`.
 
-## Procedura Passo-Passo
+---
 
-1. **Navigare nell'Albero del Modello (Model Builder)**:
-   - Aprire il file COMSOL (`.mph`).
-   - Nell'albero del modello a sinistra, individuare ed espandere il componente di interesse (es. **Component 1**).
+## 1. Procedura in COMSOL Multiphysics (Explicit Selections)
 
-2. **Accedere alle Selezioni**:
-   - Espandere la sezione **Definitions** del componente.
-   - Fare clic destro su **Definitions** per aprire il menu contestuale.
+1. **Albero del Modello (Model Builder)**: Aprire il file `.mph` ed espandere il componente (es. **Component 1**).
+2. **Accedere alle Selezioni**: Fare clic destro su **Definitions** $\to$ **Selections** $\to$ **Explicit**.
+3. **Configurare la Selezione**: Impostare **Geometric entity level** su **Boundary** (o **Point** per il punto singolo di pressione) e selezionare le entità geometriche desiderate.
+4. **Assegnare i Nomi Canonici del Four-Roll Mill**:
+   - `Walls`: pareti esterne quadrate del dominio ($x, y = \pm 0.025\,\mathrm{m}$).
+   - `Roll1`, `Roll2`, `Roll3`, `Roll4`: i 4 cilindri rotanti interni ($R = 5\,\mathrm{mm}$).
+   - `PressurePoint`: singolo nodo di riferimento Dirichlet per fissare la costante di gauge della pressione ([[Pressure_Point_Anchoring]]).
+   *(In geometrie storiche come il canale 1D venivano usati `Inlet`, `Outlet`, `Walls`.)*
 
-3. **Creare una Selezione Esplicita (Explicit Selection)**:
-   - Dal menu contestuale, selezionare **Selections** e poi cliccare su **Explicit** (oppure utilizzare la scheda *Definitions* nella barra degli strumenti in alto e cliccare sull'icona **Explicit**).
+---
 
-4. **Configurare la Selezione per i Confini**:
-   - Nelle impostazioni del nodo *Explicit* appena creato (nella scheda centrale *Settings*):
-     - Cambiare la voce **Geometric entity level** da *Domain* a **Boundary**.
-   - Selezionare graficamente nella finestra 3D/2D o inserire gli ID dei confini (es. contorni delle pareti, dell'inlet o dell'outlet) che comporranno la condizione al contorno desiderata.
+## 2. Pipeline Python Reale (`_extract_boundary_groups` in `final_roll/src/utils.py`)
 
-5. **Assegnare un Nome Identificativo**:
-   - Rinominare il nodo *Explicit* (cliccando con il tasto destro e selezionando **Rename**, oppure selezionando il nodo e premendo `F2`) con un nome significativo e coerente con la BC da applicare (ad esempio `Inlet`, `Outlet`, `Walls`).
-   - Questo nome permetterà di richiamare e isolare facilmente le coordinate di questi confini quando la geometria o i dati della mesh verranno esportati e letti dagli script Python della PINN.
+Quando `load_data()` carica un dataset CSV da `COMSOL/4roll/Datasets/`, abbina la corrispondente mesh geometrica `COMSOL/4roll/Geom/4_roll_mill_geom_{mesh_tag}.mphtxt` (disponibile per `5k, 12k, 29k, 52k, 88k, 125k`):
+1. **Parsing delle Selezioni Esplicite / Fallback Canonico**: Legge gli indici dei vertici dai nodi *Explicit Selection* nel `.mphtxt`; se mancanti, applica la mappatura geometrica canonica sulle entità di bordo (`Walls`, `Roll1–4`).
+2. **Calcolo delle Normali Esterne**: Ricostruisce le normali uscenti dagli elementi triangolari adiacenti a ciascun segmento di bordo.
+3. **Matching Topologico (`scipy.spatial.cKDTree`)**: Mappa i nodi della mesh `.mphtxt` sulle coordinate reali presenti nel dataset CSV.
+4. **Auto-Generazione del `PressurePoint`**: Se `"PressurePoint"` non è definito come selezione esplicita, seleziona automaticamente il primo nodo del primo gruppo di bordo disponibile (tipicamente `Walls`, vedi [[Pressure_Point_Anchoring]]).
 
 ## Riferimenti
 - [[00_Index]]
+- [[Pressure_Point_Anchoring]]
 - [[Viscoelastic_Training]]
+- [[Mesh_Convergence_Protocol]]

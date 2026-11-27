@@ -52,5 +52,5 @@
 
 ## Related Concepts
 - **Topics**: [[Viscoelasticity]], [[Fluid_Dynamics]], [[Pressure_Stress_Decoupling]], [[Spectral_Bias]], [[Nondimensionalization]]
-- **Methods**: [[Log_Conformation_Tensor]], [[Staged_Training_Procedure]], [[ViscoelasticNet]], [[Viscoelastic_Residual_Scaling]], [[Vorticity_Regularization]]
+- **Methods**: [[Log_Conformation_Tensor]], [[Staged_Training_Procedure]], [[ViscoelasticNet]], [[Viscoelastic_Residual_Scaling]], [[Vorticity_and_Curl_Formulations]]
 - **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]]

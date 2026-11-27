@@ -37,14 +37,14 @@
   - *Sec. 3.5*: Uniaxial and planar extensional flow material functions ($\eta_E(\dot{\epsilon})$), key for four-roll mill stagnation dynamics.
 - **Capitolo 7 (The Convected Derivative and Frame Indifference) — ESSENTIAL**:
   - *Sec. 7.1–7.3*: Mathematical proof that partial $\frac{\partial}{\partial t}$ and material $\frac{D}{Dt}$ derivatives of second-order tensors violate material frame indifference under time-dependent observer rotations.
-  - Definition of the **Upper-Convected Time Derivative (UCTD)**:
+  - Definition of the **Upper-Convected Time Derivative (UCTD)** (using Bird's transpose convention $(\nabla\mathbf{u})_{\text{BAH},ij}=\partial u_j/\partial x_i$; note that in `final_roll/src/physics.py` and in the thesis Chapter 2 LaTeX we adopt the Jacobian convention $(\nabla\mathbf{u})_{ij}=\partial u_i/\partial x_j$, giving $\overset{\nabla}{\boldsymbol{\tau}} = \frac{D\boldsymbol{\tau}}{Dt} - (\nabla\boldsymbol{u})\boldsymbol{\tau} - \boldsymbol{\tau}(\nabla\boldsymbol{u})^T$):
     $$ \overset{\nabla}{\boldsymbol{\tau}} = \frac{D\boldsymbol{\tau}}{Dt} - (\nabla \boldsymbol{u})^T \cdot \boldsymbol{\tau} - \boldsymbol{\tau} \cdot \nabla \boldsymbol{u} $$
 - **Capitolo 8 (Differential Constitutive Equations) — ESSENTIAL**:
   - *Sec. 8.1–8.2*: Kinetic derivation of **Upper-Convected Maxwell (UCM)** and **Oldroyd-B** models from the Hookean elastic dumbbell (two friction beads connected by an entropic linear spring).
   - Polymeric stress split $\boldsymbol{T} = 2\eta_s \boldsymbol{D} + \boldsymbol{\tau}$ and relationship between relaxation time $\lambda_1$ and retardation time $\lambda_2 = \beta \lambda_1$.
   - Exact proof of the **extensional viscosity singularity** at critical extensional Weissenberg number $Wi_{\text{ext}} = 0.5$ (unbounded dumbbell elongation).
   - *Sec. 8.3*: Regularized non-linear constitutive models:
-    - **Phan-Thien–Tanner (PTT)**: Stress-dependent destruction function $f(\text{tr}\,\boldsymbol{\tau}) = 1 + \frac{\varepsilon \lambda}{\eta_p}\text{tr}(\boldsymbol{\tau})$.
+    - **Phan-Thien–Tanner (PTT)**: Stress-dependent destruction function $f(\operatorname{tr}\boldsymbol{\tau}) = 1 + \frac{\varepsilon \lambda}{\eta_p}\operatorname{tr}(\boldsymbol{\tau})$ (linear PTT) or $\exp\!\left(\frac{\varepsilon \lambda}{\eta_p}\operatorname{tr}(\boldsymbol{\tau})\right)$ (exponential ePTT, `--ptt-form exp`).
     - **Giesekus**: Quadratic stress term $\frac{\alpha \lambda}{\eta_p}(\boldsymbol{\tau}\cdot\boldsymbol{\tau})$ representing molecular hydrodynamic anisotropy.
 
 ---
@@ -99,16 +99,16 @@ Chapter 2: Viscoelastic Fluid Mechanics
 │   └── Generalized regularized models: PTT (\varepsilon) and Giesekus (\alpha)
 │
 ├── 2.4 Nondimensionalization & Governing Equations
-│   ├── Reference scales (H_ref, U_ref, inertial pressure \rho U_ref^2)
-│   ├── Dimensionless groups: Reynolds (Re), Weissenberg (Wi), Viscosity ratio (\beta)
+│   ├── Reference scales (H_ref, U_ref, viscous stress/pressure scale \eta_0 U_ref / H_ref)
+│   ├── Dimensionless groups: Reynolds (Re_scale, Re_phys), Weissenberg (Wi), Viscosity ratio (\beta)
 │   ├── Dimensionless vector PDE system
 │   └── Explicit 2D Cartesian PDE residuals (2 momentum + 3 constitutive)
 │
 ├── 2.5 Four-Roll Mill Benchmark & Boundary Conditions
 │   ├── Geometry, roller counter-rotation (\Omega_k), and hyperbolic stagnation point
-│   ├── Planar extensional kinematics (u = \dot{\epsilon}x, v = -\dot{\epsilon}y)
+│   ├── Planar extensional kinematics (u = -E x, v = +E y in inflow-x / outflow-y orientation)
 │   ├── Roller wall no-slip BCs and polymeric stress Dirichlet anchoring
-│   └── Enclosed domain pressure gauge fix (single-point pressure pin p(x_0)=0)
+│   └── Enclosed domain pressure gauge fix (single-point algebraic anchor p(x_0)=p_ref)
 │
 └── 2.6 (Recommended) Stream Function Inductive Bias Formulation
     ├── Stream function definition \psi(x, y) satisfying \nabla \cdot u = 0 analytically
@@ -192,7 +192,7 @@ Chapter 2: Viscoelastic Fluid Mechanics
 ---
 
 ## Related Concepts
-- **Topics**: [[Fluid_Dynamics]], [[Viscoelasticity]], [[Nondimensionalization]], [[Upper-convected time derivative]], [[Pressure_Stress_Decoupling]]
+- **Topics**: [[Fluid_Dynamics]], [[Viscoelasticity]], [[Nondimensionalization]], [[Upper_Convected_Time_Derivative]], [[Pressure_Stress_Decoupling]]
 - **Literature**: [[Deen_Analysis_of_Transport_Phenomena]], [[Bird_Armstrong_Hassager_Dynamics_of_Polymer_Liquids]], [[Owens_Phillips_Computational_Rheology]], [[Oldroyd_1950_Rheological_Equations_of_State]], [[Bird_Stewart_Lightfoot_Transport_Phenomena]]
 - **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]]
-- **Methods**: [[ViscoelasticNet]], [[ViscoelasticNet_Full model]], [[Staged_Training_Procedure]], [[Pressure_Point_Anchoring]]
+- **Methods**: [[ViscoelasticNet]], [[Staged_Training_Procedure]], [[Pressure_Point_Anchoring]]

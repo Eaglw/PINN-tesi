@@ -36,12 +36,13 @@ $$ \boldsymbol{\tau} + \lambda \boldsymbol{\tau}_{(1)} = -2\eta_0 \mathbf{D} $$
 - Retardation time $\lambda_2 = \frac{\eta_s}{\eta_s + \eta_p}\lambda = \beta \lambda$.
 
 #### C. Giesekus Model (Molecular Anisotropy)
-- Adds a quadratic stress term modeling anisotropic hydrodynamic drag on polymer chains ($\alpha \in [0, 0.5]$):
-  $$ \boldsymbol{\tau}_p + \lambda \boldsymbol{\tau}_{p(1)} + \frac{\alpha \lambda}{\eta_p} (\boldsymbol{\tau}_p \cdot \boldsymbol{\tau}_p) = -2\eta_p \mathbf{D} $$
+- Adds a quadratic stress term modeling anisotropic hydrodynamic drag on polymer chains ($\alpha \in [0, 0.5]$). Under BAH's compressive stress sign convention ($\boldsymbol{\tau}_{\text{BAH}} = -\boldsymbol{\tau}_{\text{pos}}$, where $\boldsymbol{\tau}_s = -2\eta_s\mathbf{D}$):
+  $$ \boldsymbol{\tau}_p + \lambda \boldsymbol{\tau}_{p(1)} - \frac{\alpha \lambda}{\eta_p} (\boldsymbol{\tau}_p \cdot \boldsymbol{\tau}_p) = -2\eta_p \mathbf{D} $$
 
 #### D. Phan-Thien–Tanner (PTT) Model (Network Destruction)
-- Based on transient network theory with rate of junction creation/destruction dependent on trace of stress:
-  $$ f(\text{tr}\,\boldsymbol{\tau}_p)\boldsymbol{\tau}_p + \lambda \boldsymbol{\tau}_{p(1)} = -2\eta_p \mathbf{D}, \quad f(\text{tr}\,\boldsymbol{\tau}_p) = 1 + \frac{\epsilon \lambda}{\eta_p} \text{tr}(\boldsymbol{\tau}_p) $$
+- Based on transient network theory with rate of junction creation/destruction dependent on trace of stress (again in BAH compressive convention):
+  $$ f(\operatorname{tr}\,\boldsymbol{\tau}_p)\boldsymbol{\tau}_p + \lambda \boldsymbol{\tau}_{p(1)} = -2\eta_p \mathbf{D}, \quad f(\operatorname{tr}\,\boldsymbol{\tau}_p) = 1 - \frac{\epsilon \lambda}{\eta_p} \operatorname{tr}(\boldsymbol{\tau}_p) $$
+  *(In the positive extra-stress convention used in `final_roll/src/physics.py` where $\boldsymbol{\tau} = +2\eta_p\mathbf{D}$ in steady Newtonian limit, both nonlinear coefficients carry a `+` sign.)*
 
 ### 4. Dimensionless Groups
 - **Weissenberg Number ($Wi$)**: Ratio of elastic to viscous forces ($Wi = \lambda \dot{\gamma}_{\text{ref}} = \lambda \frac{U}{H}$).
@@ -53,7 +54,7 @@ $$ \boldsymbol{\tau} + \lambda \boldsymbol{\tau}_{(1)} = -2\eta_0 \mathbf{D} $$
 ## Key Findings & Project Relevance
 
 - **Direct Foundation of Viscoelastic Constitutive Losses**:
-  - The unified constitutive equation in `src/physics.py` and `ViscoelasticNet_Full model.md` is derived directly from chapters 7 and 8 of BAH Vol. 1.
+  - The unified constitutive equation in `src/physics.py` and [[ViscoelasticNet]] is derived directly from chapters 7 and 8 of BAH Vol. 1.
 - **Analytical Reference for Normal Stresses & Inversion**:
   - Provides the fundamental theoretical basis for the parameter identifiability study: $\lambda$ governs normal stress growth ($N_1 = 2\lambda \eta_p \dot{\gamma}^2$), while $\eta_p$ scales shear stress ($\tau_{xy} = \eta_p \dot{\gamma}$).
 - **Log-Space Parametrization**:
@@ -62,6 +63,6 @@ $$ \boldsymbol{\tau} + \lambda \boldsymbol{\tau}_{(1)} = -2\eta_0 \mathbf{D} $$
 ---
 
 ## Related Concepts
-- **Topics**: [[Viscoelasticity]], [[Upper-convected time derivative]], [[Fluid_Dynamics]], [[Viscoelastic_Parameter_Identifiability]], [[Nondimensionalization]]
-- **Methods**: [[ViscoelasticNet]], [[ViscoelasticNet_Full model]], [[Lasso_Regularization]], [[Log_Conformation_Tensor]]
+- **Topics**: [[Viscoelasticity]], [[Upper_Convected_Time_Derivative]], [[Fluid_Dynamics]], [[Viscoelastic_Parameter_Identifiability]], [[Nondimensionalization]]
+- **Methods**: [[ViscoelasticNet]], [[Lasso_Regularization]], [[Log_Conformation_Tensor]]
 - **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]], [[Analisi geometria in tubo semplice]]

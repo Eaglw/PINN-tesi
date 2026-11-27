@@ -46,25 +46,30 @@ Sincronizzare l'intervallo $[2.5 \times 10^{-3}, 2.5 \times 10^{-6}]$ per entram
 
 $$ \eta_t = 2.5 \times 10^{-6} + \frac{1}{2}(2.5 \times 10^{-3} - 2.5 \times 10^{-6}) \left( 1 + \cos\left(\frac{t \pi}{T_{\max}}\right) \right) $$
 
-### 2. Implementazione PyTorch nel Framework
-In `final_roll/src/train.py`:
+### 2. Implementazione PyTorch nel Framework (`final_roll/src/train.py`)
+In **Fase 1**:
 ```python
 # Setup param groups dedicati con Adam epsilon differenziato
-groups = [
-    {"params": net_params, "lr": BASE_LR, "eps": ADAM_EPS},
-    {"params": phys_params_ph1, "lr": BASE_LR * PARAM_LR_FACTOR, "eps": ADAM_EPS_PHYS}
-]
-optimizer = torch.optim.Adam(groups, eps=ADAM_EPS)
+groups = [{"params": net_params, "lr": BASE_LR, "eps": ADAM_EPS}]
+if physics.inverse_mode and phys_params_ph1:
+    phys_lr = (BASE_LR * PARAM_LR_FACTOR) if start_epoch >= warmup_epoch else 0.0
+    groups.append({"params": phys_params_ph1, "lr": phys_lr, "eps": ADAM_EPS_PHYS, "weight_decay": 0.0})
 
+optimizer = torch.optim.Adam(groups, eps=ADAM_EPS)
 eta_min_ph1 = getattr(builtins, "ETA_MIN", 2.5e-6)
 scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(
     optimizer, T_max=max(steps_rem, 1), eta_min=eta_min_ph1
 )
 ```
 
+### 3. Scheduling in Fase 2 (`LambdaLR` su 3 Gruppi)
+Quando la **Fase 2** è attiva (`ADAM_EPOCHS_PHASE2 > 0`), `src/train.py` non usa `CosineAnnealingLR`, bensì un **`LambdaLR`** dedicato su 3 gruppi:
+1. **`model_p`**: `BASE_LR` con decay coseno.
+2. **`model_psi`**: `0.1 * BASE_LR` con decay coseno.
+3. **Parametri fisici Fase 2**: mantenuti a un floor del $5\%$ durante `WARMUP_PHASE2_EPOCHS`, seguiti da una rampa lineare $5\% \to 100\%$ sul primo $20\%$ dei passi attivi e successivo decadimento cosinusoidale fino a $10^{-3} \cdot LR_0$.
+
 ## References & Back-links
 - [[Staged_Training_Procedure]]
-- [[ViscoelasticNet_Full model]]
+- [[ViscoelasticNet]]
 - [[Viscoelastic_Training]]
-- [[Dynamic_Weighting]]
 - [[01_Log]]

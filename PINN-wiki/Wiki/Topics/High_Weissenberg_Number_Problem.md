@@ -14,7 +14,7 @@ In complex geometries such as the **Four-Roll Mill**, stagnation points (pure ex
      │             Elastic boundary layer: δ ~ Wi^(-1) (Ultra-thin)│
      ├─────────────────────────────────────────────────────────────┤
      │  Giesekus:  Quadratic stress relaxation (α · τ · τ)        │
-     │             Shear-thinning & bounded extensional stress     │
+     │             Shear-thinning & bounded extensional viscosity │
      │             Elastic boundary layer: δ ~ Wi^(-1/2)           │
      ├─────────────────────────────────────────────────────────────┤
      │  PTT:       Trace-dependent relaxation (1 + ε·tr(τ))        │
@@ -31,7 +31,7 @@ The Oldroyd-B model models polymer macromolecules as idealized **Hookean dumbbel
 $$
 \boldsymbol{\tau} + \lambda \overset{\triangledown}{\boldsymbol{\tau}} = 2 \eta_p \mathbf{D}
 $$
-where $\overset{\triangledown}{\boldsymbol{\tau}}$ is the [[Upper-convected time derivative]] and $\mathbf{D} = \frac{1}{2}(\nabla \mathbf{u} + \nabla \mathbf{u}^T)$.
+where $\overset{\triangledown}{\boldsymbol{\tau}}$ is the [[Upper_Convected_Time_Derivative]] and $\mathbf{D} = \frac{1}{2}(\nabla \mathbf{u} + \nabla \mathbf{u}^T)$.
 
 ### Extensional Singularity
 In an extensional flow field with elongation rate $\dot{\varepsilon}$ (such as the central saddle point of the Four-Roll Mill):
@@ -66,19 +66,23 @@ $$
 $$
 where $\alpha \in (0, 0.5]$ is the mobility factor:
 - **$\alpha = 0$**: Collapses exactly to the singular Oldroyd-B model.
-- **$\alpha > 0$**: The quadratic term $\boldsymbol{\tau} \cdot \boldsymbol{\tau}$ acts as a non-linear brake. At high deformation rates, the effective polymeric viscosity experiences power-law shear-thinning ($\eta_p(\dot{\gamma}) \sim \dot{\gamma}^{-1}$), and the extensional stress asymptotes to a finite maximum plateau:
+- **$\alpha > 0$**: The quadratic term $\boldsymbol{\tau} \cdot \boldsymbol{\tau}$ acts as a non-linear brake. At high deformation rates, the effective polymeric viscosity experiences power-law shear-thinning ($\eta_p(\dot{\gamma}) \sim \dot{\gamma}^{-1}$), and while the extensional stress grows linearly with the strain rate ($\tau_{xx} \sim \frac{2\eta_p}{\alpha}\dot{\varepsilon}$), the **polymeric extensional viscosity asymptotes to a finite maximum plateau**:
 $$
-\lim_{\dot{\varepsilon} \to \infty} \tau_{xx} = \frac{\eta_p}{\alpha \lambda}
+\lim_{\dot{\varepsilon} \to \infty} \eta_{E,p} = \lim_{\dot{\varepsilon} \to \infty} \frac{\tau_{xx} - \tau_{yy}}{\dot{\varepsilon}} = \frac{2\eta_p}{\alpha}
 $$
 
 ### The Phan-Thien–Tanner (PTT) Model (Chain Entanglement Dynamics)
-Derived from network theories where polymer junctions break and reform under deformation, the linear PTT model introduces a trace-dependent relaxation coefficient:
+Derived from network theories where polymer junctions break and reform under deformation, the PTT model introduces a trace-dependent relaxation coefficient:
 $$
-f(\operatorname{tr} \boldsymbol{\tau}) \boldsymbol{\tau} + \lambda \overset{\triangledown}{\boldsymbol{\tau}} = 2 \eta_p \mathbf{D}, \quad \text{with} \quad f(\operatorname{tr} \boldsymbol{\tau}) = 1 + \frac{\varepsilon \lambda}{\eta_p} \operatorname{tr}(\boldsymbol{\tau})
+f(\operatorname{tr} \boldsymbol{\tau}) \boldsymbol{\tau} + \lambda \overset{\triangledown}{\boldsymbol{\tau}} = 2 \eta_p \mathbf{D}
 $$
+with two standard forms implemented in `final_roll/src/physics.py`:
+- **Linear PTT (lPTT, default)**: $f(\operatorname{tr}\boldsymbol{\tau}) = 1 + \frac{\varepsilon \lambda}{\eta_p} \operatorname{tr}(\boldsymbol{\tau})$
+- **Exponential PTT (ePTT, `--ptt-form exp`)**: $f(\operatorname{tr}\boldsymbol{\tau}) = \exp\!\left(\frac{\varepsilon \lambda}{\eta_p} \operatorname{tr}(\boldsymbol{\tau})\right)$
+
 where $\varepsilon \in (0, 1]$ is the extensibility parameter:
 - When stresses grow, $\operatorname{tr}(\boldsymbol{\tau}) = \tau_{xx} + \tau_{yy}$ increases, automatically scaling up $f(\operatorname{tr}\boldsymbol{\tau})$.
-- This dramatically accelerates the rate of stress relaxation, precluding any unbounded divergence in extensional flow and imparting shear-thinning.
+- This dramatically accelerates the rate of stress relaxation, precluding any unbounded divergence in extensional flow and imparting shear-thinning (with ePTT providing stronger exponential damping than lPTT).
 
 ---
 
@@ -99,11 +103,8 @@ Because $\delta_{\text{Oldroyd-B}} \sim Wi^{-1} \ll \delta_{\text{Giesekus}} \si
 ## 4. Methodological Consequence: The "Worst-Case" Limiting Principle
 
 In numerical experiments (both FEM in COMSOL and PINN collocation grids):
-1. **Rule of Dominated Complexity**: If a spatial grid is sufficiently dense to resolve the singular, ultra-thin boundary layers of **Oldroyd-B at the maximum Weissenberg number investigated ($Wi_{\max}$)**, that identical grid is *provably guaranteed* to resolve:
-   - All Oldroyd-B regimes at lower elasticity ($Wi < Wi_{\max}$).
-   - All Giesekus flows ($\alpha > 0$) due to quadratic saturation and wider boundary layers ($\delta \sim Wi^{-1/2}$).
-   - All PTT flows ($\varepsilon > 0$) due to trace-softening and wider boundary layers ($\delta \sim Wi^{-1/3}$).
-2. **Elimination of Redundant Mesh Sweeps**: Conducting a multi-mesh convergence study (e.g. 125k, 88k, 52k, 25k) on Oldroyd-B at maximum $\lambda$ satisfies all peer-review criteria for grid independence across the entire parametric campaign.
+1. **Rule of Dominated Complexity**: A spatial grid sufficiently dense to resolve the singular, ultra-thin boundary layers of **Oldroyd-B at $Wi_{\max}$** generally captures the smoother global fields of lower-$Wi$ Oldroyd-B and regularized Giesekus/PTT models. *(Caveat from inverse PINN experiments)*: for Giesekus ($\alpha > 0$), the quadratic dissipation term $\frac{\alpha\lambda}{\eta_p}(\boldsymbol{\tau}\cdot\boldsymbol{\tau})$ forms a very sharp boundary layer on the rotating rollers that still benefited from a dedicated mesh refinement sweep ($5\text{k} \to 12\text{k} \to 52\text{k}$) to halve the inversion error on $\alpha$ (see [[Viscoelastic_Parameter_Identifiability]]).
+2. **Elimination of Redundant FEM Baseline Sweeps**: Conducting a multi-mesh convergence study (e.g. `125k, 88k, 52k, 29k, 12k, 5k`) on Oldroyd-B establishes FEM grid independence for the baseline kinematics and linear stress layers.
 
 ---
 
@@ -113,7 +114,7 @@ In classical CFD (FEM/FVM), the failure to resolve the elastic boundary layer $\
 
 In contrast, Physics-Informed Neural Networks demonstrate a unique behavior in the **inverse regime**:
 - **Low-Pass Filter Regularization**: The neural network architecture inherently biases toward smooth, continuous functional manifolds ([[Spectral_Bias]]). Rather than exploding, the network acts as a spatial low-pass filter, truncating the sharp boundary-layer stress spikes.
-- **Accurate Inversion under Sub-Resolved Fields**: In the benchmark test on Oldroyd-B with $Wi = 1.2$ and $\beta_s = 0.02$ on an ultralight mesh ($M=5\text{k}$), the point-wise stress error reached $\sim 26\text{--}29\%$. Despite this local truncation error, the relaxation time $\lambda$ was identified within $+4.05\%$ and polymeric viscosity $\mu_p$ within $+7.27\%$.
+- **Accurate Inversion under Sub-Resolved Fields**: In the benchmark test on Oldroyd-B with $\lambda = 1.2\,\text{s}$ ($Wi = 2.00$, since $U_{\text{ref}}/H_{\text{ref}} \approx 1.667\,\text{s}^{-1}$) and $\beta_s = 0.02$ on an ultralight mesh ($M=5\text{k}$), the point-wise stress error reached $\sim 26\text{--}29\%$. Despite this local truncation error, the relaxation time $\lambda$ was identified within $+4.05\%$ and polymeric viscosity $\mu_p$ within $+7.27\%$.
 - **Methodological Rule**:
   - **Parameter Calibration Goal**: Mesh resolution is not a critical bottleneck; sparse meshes ($5\text{k}$) suffice to capture the convective bulk signature.
   - **Local Stress Field Goal**: For Oldroyd-B at $Wi > 1$ without solvent damping ($\beta_s \to 0$), dense meshes ($12\text{k}$ or higher) or adaptive sampling in boundary layers are mandatory to resolve peak stresses without attenuation.
@@ -122,8 +123,8 @@ In contrast, Physics-Informed Neural Networks demonstrate a unique behavior in t
 
 ## References & Back-links
 - [[Mesh_Convergence_Protocol]]
-- [[ViscoelasticNet_Full model]]
-- [[Upper-convected time derivative]]
+- [[ViscoelasticNet]]
+- [[Upper_Convected_Time_Derivative]]
 - [[Viscoelastic_Parameter_Identifiability]]
 - [[Owens_Phillips_Computational_Rheology]]
 - [[Bird_Armstrong_Hassager_Dynamics_of_Polymer_Liquids]]

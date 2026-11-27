@@ -1,4 +1,7 @@
-# MLS Derivatives for Direct Pressure Training
+# [ARCHIVED / STANDALONE VALIDATION] MLS Derivatives for Direct Pressure Training
+
+> [!NOTE] Stato nel Codebase (`final_roll/`)
+> Questa pagina documenta la validazione standalone sperimentale su Kaggle (Run #22, `2026-09-08`) usata per dimostrare la convergenza del problema diretto della pressione senza Fase 1. Gli script dedicati (`train_4roll_kaggle.py`, `kaggle_run_inverse_mls.py`) sono stati **rimossi** nella pulizia del repository (rimangono i tensori precalcolati in `COMSOL/4roll/comsol_derivatives_mls*.pt`). L'attuale solver diretto in produzione è `final_roll/train_direct_kaggle.py` (accoppiato senza MLS).
 
 ## Overview
 Questo metodo descrive l'addestramento della sola rete di pressione (`PressureModel`) direttamente a partire dai dati campionati di COMSOL (velocità $\mathbf{u}$ e tensore degli extra-stress $\boldsymbol{\tau}$), **senza addestrare preventivamente alcuna rete neurale per la cinematica o la reologia (senza Fase 1)**.
@@ -33,9 +36,9 @@ $$ dx_{\text{scaled}} = \frac{x_i - x_0}{h}, \quad dy_{\text{scaled}} = \frac{y_
 Poiché le derivate discrete contengono inevitabilmente lievi discontinuità locali, i gradienti di backpropagation di `model_p` possono generare picchi impulsivi durante l'ottimizzazione Adam. Il clipping stretto a $5.0$ evita la corruzione dei buffer del momento ($m_t, v_t$).
 
 ### 4. Gestione Nativa dell'Ottimizzatore L-BFGS
-L'ottimizzatore L-BFGS di PyTorch deve eseguire la propria line-search di Wolfe all'interno della chiamata unica `optimizer.step(closure)` con una dimensione di memoria storica (`history_size = 300`). Eseguire un ciclo `for` esterno con `max_iter=1` resetta costantemente la memoria ricorsiva a due passaggi, distruggendo la convergenza della pressione.
+In quell'esperimento standalone con `strong_wolfe`, l'esecuzione interna di più passi dentro una singola chiamata `optimizer.step(closure)` (`max_iter=2000`, `history_size=300`) risultò più efficace sul problema lineare in pressione rispetto a step unitari; va inoltre ricordato di **non** chiamare `clip_grad_norm_` dentro `closure()` per non alterare la line search `strong_wolfe`. *(Nota: nel solver principale `final_roll/src/train.py`, l'istanza `LBFGS` è persistente tra le chiamate e usa `max_iter=1` nel loop esterno per il logging/checkpointing preservando `history_size=300`.)*
 
-### 5. Scale Adimensionali di Riferimento
+### 5. Scale Adimensionali di Riferimento (Dataset Storico `4_roll_mill.csv`, $\beta = 0.10$)
 * $\mu_{\text{tot}} = \mu_s + \mu_p = 1.0\text{ Pa}\cdot\text{s}$
 * $Re = \frac{\rho U_{\text{ref}} H}{\mu_{\text{tot}}} \approx 0.0417$
 * $\beta = \frac{\mu_s}{\mu_{\text{tot}}} = 0.10$
@@ -56,6 +59,5 @@ L'ottimizzatore L-BFGS di PyTorch deve eseguire la propria line-search di Wolfe 
 ## References & Back-links
 - [[00_Index]]
 - [[Pressure_Point_Anchoring]]
-- [[Report_Curl_del_Momentum]]
 - [[Viscoelastic_Training]]
 - [[Fluid_Dynamics]]

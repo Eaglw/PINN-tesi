@@ -1,13 +1,10 @@
-# Method: Integral Loss Scaling
+# [THEORY / LITERATURE — NOT IMPLEMENTED] Integral Loss Scaling
 
-Integral scaling is a methodology where loss terms are scaled proportionally to the volume, area, or length of the domain they represent.
+> [!NOTE] Stato nel Codebase (`final_roll/`)
+> Formulazione teorica dalla letteratura ([[Sharma_et_al_Hyperparameter_Selection]]), **non implementata** in `final_roll/` (dove le loss usano medie discrete e pesi statici per fase).
 
-## Rationale
-In discrete loss formulations, a large number of internal collocation points can dominate the training loss, causing the optimizer to ignore boundary conditions. Integral scaling ensures that $L_{PDE}$ and $L_{bc}$ contribute proportionally to the total objective.
-
-## Implementation
-Each loss term is multiplied by the measure (volume/area) of its respective domain:
-$$ L_{total} = k_{PDE} \int_\Omega |f|^2 d\Omega + k_{BC} \int_{\partial\Omega} |g|^2 ds $$
+Integral scaling multiplies each loss term by the measure (volume/area/length) of its domain so interior points do not overwhelm boundary terms:
+$$ L_{\text{total}} = k_{\text{PDE}} \int_\Omega |f|^2 d\Omega + k_{\text{BC}} \int_{\partial\Omega} |g|^2 ds $$
 
 ## References
-- Discussed as an advanced tool in [[Sharma_et_al_Hyperparameter_Selection]].
+- Discussed in [[Sharma_et_al_Hyperparameter_Selection]] and [[Loss_Functions]].

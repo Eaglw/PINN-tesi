@@ -19,7 +19,7 @@ As established in [[High_Weissenberg_Number_Problem]], the spatial gradient seve
        RIGOROUS GRID INDEPENDENCE TRANSFER (THE "APPEND" STRATEGY)
 
    [ Oldroyd-B at λ_max (e.g., 0.1 s - 0.2 s) ]
-   Tested on: M1 (125k) -> M2 (88k) -> M3 (52k) -> M4 (25k)
+   Tested across: 125k -> 88k -> 52k -> 29k -> 12k -> 5k
                       │
                       ▼
    [ Relative L2 Difference < 0.5% - 1.0% ]
@@ -41,12 +41,14 @@ As established in [[High_Weissenberg_Number_Problem]], the spatial gradient seve
 
 Spatial discretization levels evaluated for the 2D Four-Roll Mill geometry ($L \times H = 50\text{ mm} \times 50\text{ mm}$, roll radii $R = 5\text{ mm}$):
 
-| Mesh Level | COMSOL Preset | Approximate Node Count | Purpose in Convergence Study |
+| Mesh Level | COMSOL Preset | Node Count | Purpose in Convergence Study |
 |:---|:---|:---|:---|
-| **M1** | *Extremely Fine* | $125.456$ nodi | Asymptotic reference benchmark ("ground truth") |
-| **M2** | *Extra Fine* | $\approx 88.000$ nodi | Intermediate high-resolution verification |
-| **M3** | *Finer* | $\approx 52.000$ nodi | Intermediate resolution |
-| **M4** | *Coarser/Candidate* | $12.760$ nodi | Lightweight candidate mesh for PINN training |
+| **M1 (125k)** | *Extremely Fine* | $125.456$ nodi | Asymptotic reference benchmark ("ground truth") |
+| **M2 (88k)** | *Extra Fine* | $88.807$ nodi | High-resolution verification |
+| **M3 (52k)** | *Finer* | $52.648$ nodi | Intermediate-fine resolution (key for Giesekus $\alpha$) |
+| **M4 (29k)** | *Fine* | $29.392$ nodi | Intermediate resolution |
+| **M5 (12k)** | *Normal/Candidate* | $12.760$ nodi | Lightweight candidate mesh (already asymptotic in FEM) |
+| **M6 (5k)** | *Coarse/Ultralight* | $5.086$ nodi | Ultralight PINN production mesh for rapid screening |
 
 > [!TIP]
 > **Verifica della Risoluzione Minima (Smentita dell'ipotesi di perdita di accuratezza)**:
@@ -63,21 +65,21 @@ Spatial discretization levels evaluated for the 2D Four-Roll Mill geometry ($L \
 To prove grid independence without relying solely on solver residuals, three specific diagnostics must be evaluated across $M_k$:
 
 ### Diagnostic 1: Critical Shear Velocity Profile in Roll Gap
-Extract velocity $u(y)$ along the vertical cut-line bisecting the upper roll gap ($x = 0.025\text{ m}, y \in [0.01, 0.04]\text{ m}$):
+Extract velocity $u(y)$ along the vertical centerline bisecting the cavity ($x = 0.0\text{ m}, y \in [-0.025, 0.025]\text{ m}$, within the physical domain $[-0.025, 0.025]^2$):
 $$
 E_{L_2}(u; M_k) = \frac{\|u_{M_k}(y) - u_{M_1}(y)\|_{L_2}}{\|u_{M_1}(y)\|_{L_2}}
 $$
 - **Criterion**: $E_{L_2}(u; M_k) < 0.5\%$.
 
 ### Diagnostic 2: Peak Extensional Stress at Central Saddle Point
-Extract $\tau_{xx}(x)$ along the central horizontal outflow streamline ($y = 0, x \in [-0.02, 0.02]\text{ m}$):
+Extract $\tau_{xx}(x)$ along the central horizontal streamline ($y = 0, x \in [-0.025, 0.025]\text{ m}$):
 $$
 E_{\text{peak}}(\tau_{xx}; M_k) = \frac{|\tau_{xx, M_k}(0, 0) - \tau_{xx, M_1}(0, 0)|}{|\tau_{xx, M_1}(0, 0)|}
 $$
 - **Criterion**: $E_{\text{peak}}(\tau_{xx}; M_k) < 1.5\%$.
 
-### Diagnostic 3: Global Grid Convergence Index (GCI)
-Based on Roache's verification standard:
+### Diagnostic 3: Global Grid Convergence Index (GCI — Theoretical Standard)
+Based on Roache's verification standard *(theoretical criterion; empirical validation below uses direct $L_2 / L_1 / L_\infty$ and invariant comparisons against $M_1$)*:
 $$
 \text{GCI}_{23} = \frac{F_s |\varepsilon_{23}|}{r^p - 1}
 $$
@@ -110,7 +112,8 @@ A differenza di formulazioni PINN standard che campionano casualmente un sottoin
 
 Lo studio quantitativo di convergenza è stato eseguito confrontando:
 - **Mesh Fine di Riferimento ($M_1$)**: `4_roll_mill_L0.1-P0.5-S0.5-A0-E0_M125k.csv` ($125.456$ nodi)
-- **Mesh Coarse ($M_4$)**: `4_roll_mill_L0.1-P0.5-S0.5-A0-E0_M12k.csv` ($12.760$ nodi)
+- **Mesh Candidate ($M_5$)**: `4_roll_mill_L0.1-P0.5-S0.5-A0-E0_M12k.csv` ($12.760$ nodi)
+*(Nota sul naming dei CSV in `COMSOL/4roll/Datasets/`: i due file `M125k` e `M12k` storici usano `_M`, mentre `M5k, M29k, M52k, M88k` usano `-M`, entrambi risolti da `resolve_dataset_path()` in `src/utils.py`.)*
 - **Configurazione Reologica**: Fluido di Oldroyd-B ($\lambda = 0.1\,\mathrm{s},\ \eta_p = 0.5\,\mathrm{Pa\cdot s},\ \eta_s = 0.5\,\mathrm{Pa\cdot s},\ \alpha = 0,\ \varepsilon = 0$).
 - **Geometria**: Dominio $50 \times 50\,\mathrm{mm}$ ($x, y \in [-0.025, 0.025]\,\mathrm{m}$), quattro cilindri rotanti di raggio $R = 5\,\mathrm{mm}$ centrati in $(\pm 10\,\mathrm{mm}, \pm 10\,\mathrm{mm})$.
 
@@ -214,7 +217,7 @@ L'osservazione dei profili di stress lungo le direttrici ortogonali centrale ori
 
 ## References & Back-links
 - [[High_Weissenberg_Number_Problem]]
-- [[ViscoelasticNet_Full model]]
+- [[ViscoelasticNet]]
 - [[Viscoelastic_Training]]
 - [[Sampling_Strategies]]
 - [[Spectral_Bias]]

@@ -44,5 +44,5 @@
 
 ## Related Concepts
 - **Topics**: [[Fluid_Dynamics]], [[PINN_Fundamentals]], [[Nondimensionalization]], [[Pressure_Stress_Decoupling]]
-- **Methods**: [[Vorticity_Inversion_Solvent]], [[Vorticity_Regularization]], [[Zero_Stress_BC_Compatibility]], [[Soft_Anti_Drift]]
+- **Methods**: [[Vorticity_and_Curl_Formulations]], [[Vorticity_and_Curl_Formulations]], [[Vorticity_and_Curl_Formulations]], [[Soft_Anti_Drift]]
 - **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]], [[Heat2D_Analysis]]

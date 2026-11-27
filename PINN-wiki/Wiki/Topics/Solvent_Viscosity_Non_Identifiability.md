@@ -9,9 +9,10 @@ Nelle Physics-Informed Neural Networks (PINNs) applicate al problema inverso per
 
 Uno studio parametrico rigoroso condotto sul benchmark del **Four-Roll Mill 2D** ha dimostrato in modo inconfutabile un vincolo fisico e matematico fondamentale:
 > [!CAUTION]
-> **Teorema di Non-Identificabilità di $\eta_s$ nel Four-Roll Mill**:
-> Nel Four-Roll Mill per fluidi di Oldroyd-B (in regime di creeping flow / basso numero di Reynolds), **la viscosità del solvente $\eta_s$ è strutturalmente e matematicamente non identificabile** attraverso il problema inverso a partire da sole misurazioni di velocità $\mathbf{u}$ ed extra-stress polimerico $\boldsymbol{\tau}$.
-> I campi cinematici $\mathbf{u}(x, y)$ e tensoriali $\boldsymbol{\tau}(x, y)$ sono **totalmente invarianti rispetto a variazioni di $\eta_s$**. Qualsiasi variazione di $\eta_s$ viene assorbita al $100\%$ da una traslazione irrotazionale del campo di pressione $p(x, y)$, rendendo nulla l'informazione osservabile contenuta nei dati sperimentali (PIV).
+> **Non-Identificabilità Pratica e Strutturale di $\eta_s$ nel Four-Roll Mill**:
+> Nel Four-Roll Mill per fluidi di Oldroyd-B in regime di creeping flow / basso numero di Reynolds e basso $Wi$:
+> - Nel limite newtoniano / di Stokes ($Wi \to 0, Re \to 0$), l'invarianza di $\mathbf{u}$ rispetto a $\eta_s$ è **matematicamente esatta**: la viscosità del solvente è strutturalmente non identificabile.
+> - A $Wi > 0$ moderato, $\boldsymbol{\tau} = 2\eta_p\mathbf{D} + \mathcal{O}(Wi)$, sicché la variazione cinematica indotta da $\eta_s$ è di ordine superiore e resta al di sotto delle tolleranze numeriche ($<10^{-6}$ sulle cutline FEM). I campi $\mathbf{u}(x, y)$ e $\boldsymbol{\tau}(x, y)$ risultano **praticamente invarianti rispetto a variazioni di $\eta_s$**: quasi tutta la variazione di $\eta_s$ viene assorbita da una traslazione del gradiente di pressione $p(x, y)$, rendendo l'informazione di Fisher $\mathcal{I}(\eta_s) \approx 0$ (estremo malcondizionamento) dai soli dati sperimentali PIV.
 
 ---
 
@@ -47,34 +48,31 @@ In regime di creeping flow ($Re \ll 1$), l'inerzia $(\mathbf{u}\cdot\nabla)\math
 ### B. Indipendenza dell'Equazione Costitutiva da $\eta_s$
 L'equazione costitutiva di Oldroyd-B che governa il tensore degli sforzi polimerici $\boldsymbol{\tau}$ è:
 $$\boldsymbol{\tau} + \lambda \overset{\triangledown}{\boldsymbol{\tau}} = 2 \eta_p \mathbf{D}(\mathbf{u})$$
-dove $\mathbf{D}(\mathbf{u}) = \frac{1}{2}(\nabla \mathbf{u} + \nabla \mathbf{u}^T)$ è il tensore di velocità di deformazione e $\overset{\triangledown}{\boldsymbol{\tau}}$ è la derivata temporale convettiva superiore:
+dove $\mathbf{D}(\mathbf{u}) = \frac{1}{2}(\nabla \mathbf{u} + \nabla \mathbf{u}^T)$ e (con la convenzione $(\nabla\mathbf{u})_{ij} = \partial u_i / \partial x_j$ usata in `final_roll/src/physics.py`) $\overset{\triangledown}{\boldsymbol{\tau}}$ è la derivata temporale convettiva superiore:
 $$\overset{\triangledown}{\boldsymbol{\tau}} = (\mathbf{u} \cdot \nabla)\boldsymbol{\tau} - (\nabla \mathbf{u})\boldsymbol{\tau} - \boldsymbol{\tau}(\nabla \mathbf{u})^T$$
 
 Si osserva immediatamente che:
 1. Il parametro $\eta_s$ **non compare in nessun termine dell'equazione costitutiva**.
-2. Poiché la cinematica $\mathbf{u}$ è imposta al contorno dai rulli, $\mathbf{D}(\mathbf{u})$ è invariante.
-3. Con $\mathbf{u}$, $\lambda$ ed $\eta_p$ fissati, l'equazione costitutiva ammette un'unica soluzione univoca per $\boldsymbol{\tau}$, che è matematicamente **cieca rispetto a qualsiasi valore assunto da $\eta_s$**:
-   $$\frac{\partial \boldsymbol{\tau}}{\partial \eta_s} \equiv \mathbf{0}$$
+2. Poiché la cinematica $\mathbf{u}$ è principalmente imposta al contorno dai rulli in creeping flow a basso $Wi$, $\mathbf{D}(\mathbf{u})$ varia in modo trascurabile con $\eta_s$.
+3. Con $\mathbf{u}$, $\lambda$ ed $\eta_p$ fissati, l'equazione costitutiva ammette un'unica soluzione univoca per $\boldsymbol{\tau}$, che è **cieca rispetto a $\eta_s$ a cinematica fissata**:
+   $$\left.\frac{\partial \boldsymbol{\tau}}{\partial \eta_s}\right|_{\mathbf{u}} \equiv \mathbf{0}$$
 
-### C. Assorbimento Totale nel Gradiente di Pressione $\nabla p$
+### C. Assorbimento nel Gradiente di Pressione $\nabla p$ (Limite di Stokes e Regime Viscoelastico)
 Nel bilancio della quantità di moto (Navier-Stokes per fluidi viscoelastici), la viscosità del solvente compare unicamente nel termine di diffusione newtoniana:
 $$\rho (\mathbf{u} \cdot \nabla)\mathbf{u} = -\nabla p + \eta_s \Delta \mathbf{u} + \nabla \cdot \boldsymbol{\tau}$$
-Esplicitando il gradiente di pressione per un dato valore $\eta_s$:
-$$\nabla p(\mathbf{x}; \eta_s) = \eta_s \Delta \mathbf{u} + \nabla \cdot \boldsymbol{\tau} - \rho (\mathbf{u} \cdot \nabla)\mathbf{u}$$
 
-Se consideriamo un secondo valore arbitrario della viscosità $\eta_s' = \eta_s + \Delta \eta_s$, sottraendo le due equazioni si ottiene:
-$$\nabla p(\mathbf{x}; \eta_s') - \nabla p(\mathbf{x}; \eta_s) = \Delta \eta_s \, \Delta \mathbf{u}$$
-Nel Four-Roll Mill, per la conservazione della massa in 2D incomprimibile, il campo laplaciano di velocità $\Delta \mathbf{u}$ è irrotazionale nel bulk del dominio:
-$$\nabla \times (\Delta \mathbf{u}) = \Delta (\nabla \times \mathbf{u}) = \Delta \boldsymbol{\omega} \approx \mathbf{0}$$
-Per il lemma di Poincaré, ogni campo vettoriale irrotazionale è il gradiente esatto di un potenziale scalare $\phi(\mathbf{x})$:
-$$\Delta \mathbf{u} = \nabla \phi(\mathbf{x})$$
-Di conseguenza:
-$$\nabla \big( p(\mathbf{x}; \eta_s') - p(\mathbf{x}; \eta_s) \big) = \nabla \big( \Delta \eta_s \, \phi(\mathbf{x}) \big)$$
-Integrando nello spazio:
-$$\boxed{p(\mathbf{x}; \eta_s') = p(\mathbf{x}; \eta_s) + \Delta \eta_s \, \phi(\mathbf{x}) + C}$$
+Prendendo il rotore del bilancio del momento in creeping flow ($Re \to 0$, definendo $\omega = \partial_x v - \partial_y u$):
+$$\eta_s \Delta \omega + \nabla \times (\nabla \cdot \boldsymbol{\tau}) = 0 \implies \Delta \omega = -\frac{1}{\eta_s} \nabla \times (\nabla \cdot \boldsymbol{\tau})$$
+
+- **Caso Esatto ($Wi \to 0$, flusso di Stokes newtoniano o di secondo ordine equivalente a $\boldsymbol{\tau} = 2\eta_p \mathbf{D}$)**:
+  Quando $\boldsymbol{\tau} = 2\eta_p\mathbf{D}$, poiché $\nabla\cdot(2\mathbf{D}) = \Delta \mathbf{u}$, il bilancio diventa $(\eta_s + \eta_p)\Delta \mathbf{u} = \nabla p$, quindi dall'**equazione della quantità di moto** segue $\Delta \omega \equiv 0$ (non dalla sola incomprimibilità $\nabla\cdot\mathbf{u}=0$, per la quale in generale $\Delta\omega = -\Delta^2 \psi$).
+  In virtù della decomposizione di Hodge sul dominio 5-volte connesso del Four-Roll Mill (4 cilindri interni), se la componente armonica/di circuitazione $\oint_{C_k} \Delta \mathbf{u}\cdot d\mathbf{l}$ è nulla (garantita dal bilancio su $p$ monodroma della soluzione base), $\Delta \mathbf{u} = \nabla \phi(\mathbf{x})$ ammette un potenziale scalare globale.
+- **Caso Viscoelastico a Basso $Wi$ ($Wi > 0$, es. $\lambda = 0.05\,\text{s}, Wi \approx 0.083$)**:
+  Per $Wi > 0$, $\boldsymbol{\tau} = 2\eta_p \mathbf{D} + \mathcal{O}(Wi)$ non è puramente irrotazionale nella divergenza ($\Delta \omega \sim \mathcal{O}(Wi) \neq 0$), quindi $\partial\mathbf{u}/\partial\eta_s$ non è matematicamente $\equiv 0$ in senso stretto. Tuttavia, a basso $Wi$ il contributo rotazionale elastico è talmente piccolo rispetto alla cinematica forzata dai rulli che $\nabla \times (\Delta \mathbf{u}) \approx 0$ asintoticamente: quasi tutta la perturbazione $\Delta \eta_s\,\Delta \mathbf{u} \approx \Delta \eta_s\,\nabla\phi$ viene assorbita da una traslazione del campo di pressione:
+  $$\boxed{p(\mathbf{x}; \eta_s') \approx p(\mathbf{x}; \eta_s) + \Delta \eta_s \, \phi(\mathbf{x}) + C}$$
 
 **Conclusione Fisica**:
-Qualsiasi perturbazione arbitraria di $\eta_s$ viene compensata al $100\%$ da una deformazione del campo di pressione scalare $p(\mathbf{x})$. L'equazione della quantità di moto viene soddisfatta con residuo identicamente nullo **per qualsiasi valore reale $\eta_s > 0$**, senza generare alcuna forza netta o accelerazione che possa alterare la traiettoria delle linee di flusso $\mathbf{u}$ o la deformazione delle macromolecole $\boldsymbol{\tau}$.
+Nel limite di Stokes l'invarianza è esatta; nel regime viscoelastico a basso $Wi$ del Four-Roll Mill, quasi il $100\%$ di una perturbazione $\Delta \eta_s$ viene assorbito dal campo di pressione $p(\mathbf{x})$ con scarti su $\mathbf{u}$ e $\boldsymbol{\tau}$ inferiori al rumore numerico/neurale. L'informazione di Fisher $\mathcal{I}(\eta_s)$ nei soli dati $(\mathbf{u}, \boldsymbol{\tau})$ risulta nulla nel limite di Stokes e **praticamente nulla / gravemente malcondizionata** ($\text{Var}(\hat{\eta}_s) \gg 1$) nei problemi inversi reali.
 
 ---
 
@@ -85,10 +83,9 @@ In uno scenario sperimentale reale, o nel setup canonico di validazione delle PI
 2. **Grandezze Non Osservabili**: La pressione interna $p(x, y)$ è un campo di gauge **completamente inaccessibile** all'interno del canale (i sensori di pressione a membrana possono essere collocati al massimo su pochi punti discreti delle pareti perimetrali esterne).
 
 Calcolando la matrice di sensitività (e l'Informazione di Fisher $\mathcal{I}$) dei dati osservabili rispetto a $\eta_s$:
-$$\mathbf{J}_{\eta_s} = \begin{bmatrix} \frac{\partial \mathbf{u}}{\partial \eta_s} \\ \frac{\partial \boldsymbol{\tau}}{\partial \eta_s} \end{bmatrix} = \begin{bmatrix} \mathbf{0} \\ \mathbf{0} \end{bmatrix} \implies \mathcal{I}(\eta_s) = \mathbf{J}_{\eta_s}^T \mathbf{W} \mathbf{J}_{\eta_s} \equiv 0$$
+$$\mathbf{J}_{\eta_s} = \begin{bmatrix} \frac{\partial \mathbf{u}}{\partial \eta_s} \\ \frac{\partial \boldsymbol{\tau}}{\partial \eta_s} \end{bmatrix} \approx \begin{bmatrix} \mathbf{0} \\ \mathbf{0} \end{bmatrix} \implies \mathcal{I}(\eta_s) = \mathbf{J}_{\eta_s}^T \mathbf{W} \mathbf{J}_{\eta_s} \approx 0$$
 
-Poiché l'informazione di Fisher associata a $\eta_s$ è identicamente nulla, il limite inferiore di varianza di Cramér-Rao è infinito:
-$$\text{Var}(\hat{\eta}_s) \ge \mathcal{I}(\eta_s)^{-1} = \infty$$
+Poiché l'informazione di Fisher associata a $\eta_s$ è nulla nel limite di Stokes e trascurabile rispetto al rumore numerico a basso $Wi$, il limite inferiore di varianza di Cramér-Rao diverge ($\text{Var}(\hat{\eta}_s) \ge \mathcal{I}(\eta_s)^{-1} \to \infty$).
 
 **Nessun algoritmo di ottimizzazione o rete neurale (PINN) potrà mai estrarre $\eta_s$ da osservazioni di velocità o sforzo nel Four-Roll Mill.**
 
@@ -124,8 +121,8 @@ La Fase 2 non deve più essere considerata una fase di "scoperta cieca" di $\eta
    La viscosità del solvente $\eta_s$ (o la viscosità totale $\eta_{\text{tot}}$ nota dal reometro a taglio per il solvente puro, es. acqua o olio) viene **fornita come proprietà nota del fluido**. La Fase 2 viene impiegata come solutore differenziale per ricostruire l'intero campo di pressione bidimensionale $p(x, y)$ e vincolare la costante di gauge tramite [[Pressure_Point_Anchoring]].
 2. **Condizione Necessaria per l'Identificazione Inversa di $\eta_s$**:
    Qualora si desiderasse identificare $\eta_s$ in un problema inverso, è **fisicamente indispensabile** introdurre dati osservativi addizionali che dipendano esplicitamente dalla dissipazione viscosa:
-   - Misura continua della coppia meccanica / potenza dissipata sui rulli rotanti:
-     $$\mathcal{P}_{\text{roll}} = \int_{\partial \Omega_{\text{roll}}} \mathbf{u} \cdot (\boldsymbol{\sigma} \cdot \mathbf{n}) \, dA = \int_{\partial \Omega_{\text{roll}}} \mathbf{u} \cdot \left[ (-p\mathbf{I} + 2\eta_s \mathbf{D} + \boldsymbol{\tau}) \cdot \mathbf{n} \right] dA$$
+   - Misura continua della coppia meccanica / potenza dissipata sui rulli rotanti (con $\mathbf{n}$ normale uscente dal dominio fluido, ricordando che sui cilindri rigidi $\mathbf{u}\cdot\mathbf{n} = 0$ annulla il contributo diretto di $-p\mathbf{I}$):
+     $$\mathcal{P}_{\text{roll}} = \int_{\partial \Omega_{\text{roll}}} \mathbf{u} \cdot (\boldsymbol{\sigma} \cdot \mathbf{n}) \, dA = \int_{\partial \Omega_{\text{roll}}} \mathbf{u} \cdot \left[ (2\eta_s \mathbf{D} + \boldsymbol{\tau}) \cdot \mathbf{n} \right] dA$$
    - Oppure sensori fisici di pressione differenziale calibrata $\Delta p$ posizionati sulle pareti del canale.
 
 ---
@@ -134,8 +131,8 @@ La Fase 2 non deve più essere considerata una fase di "scoperta cieca" di $\eta
 
 - [[Viscoelastic_Parameter_Identifiability]] — Analisi quantitativa della sensibilità dei parametri reologici e SVD.
 - [[Pressure_Stress_Decoupling]] — Basi teoriche della decomposizione di Helmholtz-Hodge tra momento e sforzi.
-- [[Vorticity_Inversion_Solvent]] — Formulazione a rotore e autopsia storica dei tentativi di inversione del solvente.
+- [[Vorticity_and_Curl_Formulations]] — Formulazione a rotore e autopsia storica dei tentativi di inversione del solvente.
 - [[Staged_Training_Procedure]] — Workflow a due fasi sequenziali cinematica/idrodinamica.
-- [[Numerical_Hygiene_and_Phase2_Reforms]] — Igiene numerica, barriera softplus e diagnostica di Hodge-Leray.
-- [[ViscoelasticNet_Full model]] — Equazioni costitutive unificate (Oldroyd-B, Giesekus, PTT).
+- [[Numerical_Hygiene_and_Phase2_Reforms]] — Igiene numerica, parametrizzazione log-space in Fase 2 e diagnostica di Hodge-Leray.
+- [[ViscoelasticNet]] — Equazioni costitutive unificate (Oldroyd-B, Giesekus, PTT).
 - [[Viscoelastic_Fluids]] — Descrizione della fisica del benchmark 4-roll mill.

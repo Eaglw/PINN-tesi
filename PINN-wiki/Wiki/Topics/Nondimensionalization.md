@@ -17,37 +17,31 @@ Scaling all input coordinates and physical variables to dimensionless ranges of 
 The Viscoelastic PINN framework implements a rigorous nondimensionalization strategy across momentum, constitutive, and geometric domains.
 
 ### 1. Navier-Stokes (Momentum Conservation) & Scale Decoupling
+*(Notation convention: bare symbols denote **dimensional** physical quantities; asterisks `*` denote **dimensionless** quantities.)*
+
 The dimensional, steady-state Cauchy momentum equation for an incompressible viscoelastic fluid (neglecting gravity) is:
-$$ \rho (\mathbf{v}^* \cdot \nabla^* \mathbf{v}^*) = -\nabla^* p^* + \eta_s \nabla^{*2} \mathbf{v}^* + \nabla^* \cdot \boldsymbol{\tau}_p^* $$
-where the asterisks ($*$) denote dimensional quantities.
+$$ \rho (\mathbf{u} \cdot \nabla \mathbf{u}) = -\nabla p + \eta_s \nabla^2 \mathbf{u} + \nabla \cdot \boldsymbol{\tau} $$
 
-#### Forward vs. Inverse Scaling Strategies
-- **Forward Problems (Known Parameters)**: Pressure is scaled on the total viscous scale $\frac{\eta_{\text{tot}} U}{H}$, leading to the standard dimensionless momentum equation:
-  $$ Re (\mathbf{v} \cdot \nabla \mathbf{v}) = -\nabla p + \beta \nabla^2 \mathbf{v} + \nabla \cdot \boldsymbol{\tau}_p $$
-  where $Re = \frac{\rho U H}{\eta_{\text{tot}}}$ and $\beta = \frac{\eta_s}{\eta_{\text{tot}}}$.
-
-- **Inverse Problems (Unknown Parameters - Decoupled Scaling)**:
-  When identifying unknown viscosities $(\eta_s, \eta_p)$, defining $Re$ with a trainable $\eta_{\text{tot}}$ creates an artificial degree of freedom ($\eta_{\text{tot}} \downarrow \implies Re \uparrow$), causing optimization degeneracy (observed in Run 010).
-  To eliminate this, the inverse solver defines an **arbitrary reference viscosity scale** $\eta_0$:
-  $$ \tilde{\eta}_s = \frac{\eta_s}{\eta_0}, \qquad \tilde{\eta}_p = \frac{\eta_p}{\eta_0}, \qquad Re_{\text{scale}} = \frac{\rho U H}{\eta_0} $$
-  The resulting dimensionless momentum equation is:
-  $$ Re_{\text{scale}} (\mathbf{u} \cdot \nabla \mathbf{u}) + \nabla p = \tilde{\eta}_s \nabla^2 \mathbf{u} + \nabla \cdot \boldsymbol{\tau} $$
-  Here, $Re_{\text{scale}}$ is a constant numerical scale factor (not a trainable variable). $\eta_0$ is updated periodically via [[Adaptive_Nondimensionalization]]. The true physical Reynolds number $Re_{\text{phys}} = \frac{\rho U H}{\eta_s + \eta_p}$ is evaluated strictly a posteriori.
+#### Decoupled Viscous Scaling (Used in Both Direct & Inverse `Physics` Solver)
+When identifying unknown viscosities $(\eta_s, \eta_p)$, defining $Re$ with a trainable $\eta_{\text{tot}}$ creates an artificial degree of freedom ($\eta_{\text{tot}} \downarrow \implies Re \uparrow$), contributing to optimization degeneracy (observed in Run 010).
+To eliminate this, `final_roll/src/physics.py` defines a **fixed reference viscosity scale** $\eta_0$ (e.g. `ETA_0 = 2.0` in the inverse mains, `1.0` in `train_direct_kaggle.py`; never updated dynamically during training):
+$$ \mu_s^* = \frac{\eta_s}{\eta_0}, \qquad \mu_p^* = \frac{\eta_p}{\eta_0}, \qquad Re_{\text{scale}} = \frac{\rho U_{\text{ref}} H_{\text{ref}}}{\eta_0} $$
+Using the characteristic viscous stress scale $p_{\text{ref}} = \tau_{\text{ref}} = \frac{\eta_0 U_{\text{ref}}}{H_{\text{ref}}}$, the resulting dimensionless momentum equation is:
+$$ Re_{\text{scale}} (\mathbf{u}^* \cdot \nabla^* \mathbf{u}^*) + \nabla^* p^* - \mu_s^* \nabla^{*2} \mathbf{u}^* - \nabla^* \cdot \boldsymbol{\tau}^* = \mathbf{0} $$
+Here, $Re_{\text{scale}}$ is a constant numerical scale factor (not a trainable variable), and the true physical Reynolds number $Re_{\text{phys}} = \frac{\rho U_{\text{ref}} H_{\text{ref}}}{\eta_s + \eta_p}$ is evaluated strictly a posteriori. *(See [[Adaptive_Nondimensionalization]] for the gauge invariance analysis and the unimplemented periodic EMA proposal.)*
 
 ---
 
 ### 2. Constitutive Equations (Oldroyd-B / PTT / Giesekus)
 The dimensional non-linear constitutive equation coupling Oldroyd-B, Phan-Thien-Tanner (PTT), and Giesekus models is:
-$$ f_{PTT}(\boldsymbol{\tau}_p^*) \boldsymbol{\tau}_p^* + \lambda \overset{\nabla}{\boldsymbol{\tau}_p^*} + \alpha \frac{\lambda}{\eta_p} \boldsymbol{\tau}_p^{*2} = 2 \eta_p \mathbf{D}^* $$
+$$ f_{\text{PTT}}(\boldsymbol{\tau}) \boldsymbol{\tau} + \lambda \overset{\triangledown}{\boldsymbol{\tau}} + \alpha \frac{\lambda}{\eta_p} (\boldsymbol{\tau} \cdot \boldsymbol{\tau}) = 2 \eta_p \mathbf{D} $$
 where:
-* $\lambda$ is the relaxation time.
-* $\alpha$ is the Giesekus mobility parameter.
-* $\mathbf{D}^* = \frac{1}{2}(\nabla^* \mathbf{v}^* + (\nabla^* \mathbf{v}^*)^T)$ is the deformation rate tensor.
-* $f_{PTT}(\boldsymbol{\tau}_p^*) = 1 + \epsilon \frac{\lambda}{\eta_p} \text{tr}(\boldsymbol{\tau}_p^*)$ is the linear PTT function.
+* $\lambda$ is the relaxation time, $\alpha$ is the Giesekus mobility parameter, and $\mathbf{D} = \frac{1}{2}(\nabla \mathbf{u} + \nabla \mathbf{u}^T)$ (with $(\nabla\mathbf{u})_{ij} = \partial u_i / \partial x_j$).
+* $f_{\text{PTT}}(\boldsymbol{\tau}) = 1 + \varepsilon \frac{\lambda}{\eta_p} \operatorname{tr}(\boldsymbol{\tau})$ for **Linear PTT** (`--ptt-form linear`, default), or $\exp\!\left(\varepsilon \frac{\lambda}{\eta_p} \operatorname{tr}(\boldsymbol{\tau})\right)$ for **Exponential PTT** (`--ptt-form exp`).
 
-Scaling by the characteristic stress scale $\tau_0 = \frac{\eta_0 U}{H}$ and using $\tilde{\eta}_p = \frac{\eta_p}{\eta_0}$ yields the dimensionless form:
-$$ f_{PTT}(\boldsymbol{\tau}) \boldsymbol{\tau} + Wi \overset{\nabla}{\boldsymbol{\tau}} + \alpha \frac{Wi}{\tilde{\eta}_p} \boldsymbol{\tau}^2 = 2 \tilde{\eta}_p \mathbf{D} $$
-where $Wi = \lambda \frac{U}{H}$ is the **Weissenberg Number**.
+Scaling by $\tau_{\text{ref}} = \frac{\eta_0 U_{\text{ref}}}{H_{\text{ref}}}$ and using $\mu_p^* = \frac{\eta_p}{\eta_0}$ yields the dimensionless form:
+$$ f_{\text{PTT}}^*(\boldsymbol{\tau}^*) \boldsymbol{\tau}^* + Wi \overset{\triangledown}{\boldsymbol{\tau}^*} + \alpha \frac{Wi}{\mu_p^*} (\boldsymbol{\tau}^* \cdot \boldsymbol{\tau}^*) = 2 \mu_p^* \mathbf{D}^* $$
+where $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$ is the **Weissenberg Number**, $f_{\text{PTT}}^* = 1 + \frac{\varepsilon Wi}{\mu_p^*} \operatorname{tr}(\boldsymbol{\tau}^*)$ (lPTT) or $\exp\!\left(\frac{\varepsilon Wi}{\mu_p^*} \operatorname{tr}(\boldsymbol{\tau}^*)\right)$ (ePTT).
 
 ---
 
@@ -76,6 +70,6 @@ To keep neural network inputs bounded in $[0, 1]^2$ while evaluating dimensionle
 - [[Solvent_Viscosity_Non_Identifiability]] (Non-identifiability of eta_s and post-hoc evaluation of Re_phys)
 - [[Adaptive_Nondimensionalization]] (Block-wise adaptive scaling protocol)
 - [[Viscoelastic_Parameter_Identifiability]] (Parameter sensitivity and Run 010 autopsy)
-- [[ViscoelasticNet_Full model]] (Unified rheological implementation)
+- [[ViscoelasticNet]] (Unified rheological implementation)
 - [[Viscoelastic_Fluids]] (Physical systems and domain dynamics)
 - [[Viscoelastic_Residual_Scaling]] (Detailed PDE residual scaling and balancing analysis)

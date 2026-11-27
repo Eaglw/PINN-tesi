@@ -1,19 +1,24 @@
 # Method: Fully Connected Network (FCN)
 
 ## Overview
-A Fully Connected Network (FCN), also commonly referred to as a Multi-Layer Perceptron (MLP), is the foundational neural network architecture used in Physics-Informed Neural Networks (PINNs). In an FCN, neurons in each layer are connected to all neurons in the subsequent layer through learnable weight matrices and bias vectors. 
+A Fully Connected Network (FCN / Multi-Layer Perceptron) maps spatial coordinates $(x, y) \in [0, 1]^2$ to continuous physical fields whose spatial derivatives are evaluated analytically via `torch.autograd`.
 
-For 2D physical problems, an FCN typically maps spatial coordinates $(x, y)$ (and optionally time $t$) to continuous physical fields (e.g., stream function $\psi$, pressure $p$, stress tensor $\boldsymbol{\tau}$). It serves as a universal function approximator whose spatial and temporal derivatives can be computed exactly and analytically via automatic differentiation (`autograd`), allowing the network to be directly constrained by the governing partial differential equations (PDEs) [[Note_01_Framework]].
+---
 
-## Technical Implementation
-Within the PINN-tesi project, FCNs are deployed across multiple physical systems with tailored architectural configurations:
+## Technical Implementation in Production (`final_roll/src/train.py`)
+- **Viscoelastic Four-Roll Mill (`CombinedModel`)**: Decouples the physical fields into three independent constant-width FCN sub-networks (`HIDDEN_LAYERS = [128] * 8`, `nn.SiLU` activations, Xavier normal initialization with `'relu'` gain for SiLU):
+  - **`model_psi` ($2 \to 1$)**: Scalar stream function $\psi$, yielding $\nabla\cdot\mathbf{u}\equiv 0$ identically.
+  - **`model_p` ($2 \to 1$)**: Scalar pressure $p$ with **zero-initialized final layer** (`initialize_last_layer_zero()`) and **algebraic hard anchoring** (`hard_anchor=True`, [[Pressure_Point_Anchoring]]).
+  - **`model_tau` ($2 \to 3$)**: Extra-stress components $(\tau_{xx}, \tau_{xy}, \tau_{yy})$ with **zero-initialized final layer** and **per-component vector scaling buffer** `tau_scale` of shape `(1, 3)`.
 
-- **Viscoelastic Flow ([[Viscoelastic_Training]])**: The multi-network architecture (`CombinedModel`) decouples the physical fields into distinct FCN sub-networks: `model_psi` (scalar stream function $\psi$), `model_p` (scalar pressure $p$), and `model_tau` (stress tensor components $\tau_{xx}, \tau_{xy}, \tau_{yy}$). Rather than legacy tapered funnels, the production solver employs a deep constant-width architecture: **8 hidden layers of 128 neurons each** (`[128] * 8`), Xavier initialization with `nn.SiLU` activations ([[Activation_Functions]]) for smooth higher-order derivatives, and explicit zero-initialization on the output layers of $p$ and $\boldsymbol{\tau}$ to protect early kinematic learning [[Viscoelastic_Training]].
-- **Harmonic Oscillator ([[Harmonic_Oscillator]])**: An FCN maps time $t$ to displacement $u(t)$ using `nn.GELU` activations and L-BFGS optimization to solve both direct and inverse vibration problems [[Maurizio_Harmonic_Oscillator]].
-- **2D Heat Transfer ([[Heat2D_Analysis]])**: An FCN maps $(x,y)$ to temperature $T(x,y)$ using early exploratory [[Tapered_Architectures]] (`[120, 100, 80, ...]`) to solve the steady-state Laplace equation across the spatial domain [[Note_03_Heat2D]].
+---
+
+## [LEGACY — `Prep-tests/` Benchmarks]
+- **Harmonic Oscillator (`[[Harmonic_Oscillator]]`)**: 1D FCN mapping time $t \to u(t)$ using `nn.GELU` activations and L-BFGS.
+- **2D Heat Transfer — Tapered Architectures (`[[Heat2D_Analysis]]`)**: Early Heat2D experiments used **funnel / tapered architectures** (e.g., `[2, 120, 120, 100, 80, 60, 40, 20, 1]`) under the hypothesis of progressive feature compression toward scalar outputs. In the viscoelastic Four-Roll Mill solver (`final_roll/`), tapered widths were replaced by constant-width `[128] * 8` networks to preserve representational capacity for third-order spatial derivatives.
 
 ## References
-- [[Note_01_Framework]]
+- [[Viscoelastic_Training]]
+- [[ViscoelasticNet]]
+- [[Activation_Functions]]
 - [[Thakur_et_al_ViscoelasticNet]]
-- [[Maurizio_Harmonic_Oscillator]]
-- [[Note_03_Heat2D]]

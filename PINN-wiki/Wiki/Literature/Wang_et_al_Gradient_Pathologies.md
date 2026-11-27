@@ -28,7 +28,7 @@
 
 ### 3. Improved Neural Architecture (Modified MLP with Gating)
 - Proposes an architecture that projects input coordinates through two independent linear layers ($U = \phi(X W_1 + b_1)$, $V = \phi(X W_2 + b_2)$) and modulates hidden layers via elementwise multiplicative gating:
-  $$ H^{(k+1)} = \phi\left( (1 - H^{(k)}) \odot U + H^{(k)} \odot V \right) W_{k+1} + b_{k+1} $$
+  $$ Z^{(k)} = \phi(H^{(k)} W^{z,k} + b^{z,k}), \qquad H^{(k+1)} = \left( 1 - Z^{(k)} \right) \odot U + Z^{(k)} \odot V $$
 - Mitigates gradient pathologies and spectral bias across multiscale problems without requiring manual tuning of layer widths.
 
 ---
@@ -36,7 +36,7 @@
 ## Key Findings & Project Relevance
 
 - **50–100× Accuracy Improvement**: Across stiff Helmholtz, Klein-Gordon, Kovasznay flow, and Navier-Stokes equations, Learning Rate Annealing prevents gradient starvation of boundary terms and dramatically accelerates convergence.
-- **Direct Foundation of Project Dynamic Weighting**: The Learning Rate Annealing algorithm is the exact mathematical origin of the `dynamic_weighting` module used in `ViscoelasticNet` and our 4-roll mill training pipeline to balance momentum, constitutive laws, and boundary conditions.
+- **Historical Origin of Legacy Dynamic Weighting**: The Learning Rate Annealing algorithm inspired the `dynamic_weighting` module used in the early `Prep-tests/` prototypes (`Viscoelastic/` and `Heat2D/`). In the current `final_roll/` production 4-roll mill solver, dynamic weighting is **not used**: loss balancing relies instead on static phase weights (`W_DATA_1=1.0`, `W_BC_1=5.0`, `W_CONSTITUTIVE=1.0`), per-variable variance normalization, per-component `tau_scale_vec`, and decoupled staged training.
 - **Decoupled Architecture Synergy**: Confirms that stiff second- and third-order differential operators naturally dominate raw first-order terms unless explicitly scaled or decoupled into staged training phases.
 
 ---

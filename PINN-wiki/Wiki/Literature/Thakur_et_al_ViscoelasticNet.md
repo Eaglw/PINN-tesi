@@ -26,4 +26,4 @@ The authors present **ViscoelasticNet**, a PINN-based framework designed to disc
 ## Related
 - **Topics**: [[PINN_Fundamentals]], [[Fluid_Dynamics]], [[Inverse_Problems]]
 - **Systems**: [[Viscoelastic_Fluids]]
-- **Methods**: [[Tapered_Architectures]]
+- **Methods**: [[FCN]]

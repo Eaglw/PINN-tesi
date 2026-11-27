@@ -1,90 +1,76 @@
 # Method: Active Learning & Bayesian Experimental Design (DoE)
 
 ## Overview
-Questo metodo formalizza l'applicazione di **Processi Gaussiani (GP)** e **Active Learning** per l'identificazione autonoma della **frontiera di convergenza e operabilità** delle Physics-Informed Neural Networks (PINNs) applicate a flussi viscoelastici nel Four-Roll Mill.
+Questo metodo formalizza l'applicazione di **Processi Gaussiani (GP)** e **Active Learning** (`active_learning/`) per l'identificazione autonoma della **frontiera di convergenza e operabilità** delle Physics-Informed Neural Networks (PINNs) applicate a flussi viscoelastici nel Four-Roll Mill.
 
-A differenza della classica **Bayesian Optimization (BO)** mirata alla minimizzazione globale di una funzione costo (che tenderebbe a consigliare parametri fluidodinamici "facili" o quasi-newtoniani con basso $\text{Wi}$, dove l'errore è naturalmente minimo), questo protocollo implementa una **Level Set Estimation (LSE)** (o *Active Contour Finding*). L'obiettivo primario è campionare lo spazio dei parametri attorno alla transizione critica dove la PINN rischia la divergenza o l'identificazione errata dei parametri a causa dell'[[High_Weissenberg_Number_Problem]] (HWNP).
+A differenza della classica **Bayesian Optimization (BO)** mirata alla minimizzazione globale di una funzione costo, questo protocollo implementa una **Level Set Estimation (LSE)** (*Active Contour Finding*). L'obiettivo primario è campionare lo spazio dei parametri attorno alla transizione critica ($10\%$ di errore massimo sui parametri) dove la PINN incontra difficoltà di identificabilità o gradient stiffness dovuti all'[[High_Weissenberg_Number_Problem]] (HWNP).
 
 ---
 
-## 1. Definizione Matematica dello Spazio dei Parametri
+## 1. Definizione Matematica dello Spazio dei Parametri (7D)
 
-Il dominio di esplorazione è definito dal vettore di parametri fisici e numerici:
-$$\mathbf{x} = \big[ \lambda,\, \eta_p,\, \eta_s,\, \alpha,\, \varepsilon,\, \log_{10}(N_{\text{pts}}) \big] \in \mathbb{R}^6$$
+Nel codice reale (`active_learning/config.py`, `data_loader.py`, `gp_boundary.py`), $\eta_s$ è stata **rimossa dalle feature del GP** per evitare collinearità lineare esatta con $\eta_p$ (dato il vincolo $\eta_s = 1.0 - \eta_p$) e sostituita da due indicatori di modello costitutivo. Lo spazio delle feature è **7-dimensionale**:
+$$\mathbf{x} = \big[ \lambda,\, \eta_p,\, \alpha,\, \varepsilon,\, \mathbb{I}_{\text{Giesekus}},\, \mathbb{I}_{\text{PTT}},\, \log_{10}(N_{\text{pts}}) \big] \in \mathbb{R}^7$$
 
-| Parametro | Descrizione Fisica | Range Esplorato | Note Reologiche e Numeriche |
+| Feature / Parametro | Descrizione Fisica | `PARAM_BOUNDS` (`config.py`) | Note Reologiche e Numeriche |
 |---|---|---|---|
-| **$\lambda$** | Tempo di rilassamento / Weissenberg proxy | $[0.05,\, 1.20]\,\mathrm{s}$ | Oltre $\lambda \approx 0.3 - 0.5$ insorgono gradienti estremi nello stagnation point. |
-| **$\eta_p$** | Viscosità polimerica | $[0.10,\, 0.95]\,\mathrm{Pa\cdot s}$ | Con $\eta_s = 1.0 - \eta_p$ (viscosità totale normalizzata $\eta_{tot} = 1.0\,\mathrm{Pa\cdot s}$). |
-| **$\eta_s$** | Viscosità del solvente | $[0.05,\, 0.90]\,\mathrm{Pa\cdot s}$ | Quando $\eta_s \to 0$ si perde la regolarizzazione newtoniana $\eta_s \nabla^2 \mathbf{u}$. |
-| **$\alpha$** | Mobilità di Giesekus | $[0.00,\, 0.50]$ | $\alpha=0$ per Oldroyd-B. $\alpha > 0$ introduce shear-thinning quadratico $-\frac{\alpha \lambda}{\eta_p}\boldsymbol{\tau}^2$. |
-| **$\varepsilon$** | Distruzione reticolare PTT | $[0.00,\, 0.50]$ | Introduce rilassamento esponenziale $\exp\left(\frac{\varepsilon \lambda}{\eta_p}\text{tr}(\boldsymbol{\tau})\right)$. |
-| **`mesh`** | Nodi spaziali FEM ($N_{\text{pts}}$) | $[5k,\, 125k]$ | $5k$ (5,086 nodi), $12k$, $29k$, $52k$, $88k$, $125k$ (125,000 nodi). |
+| **$\lambda$** | Tempo di rilassamento | $(0.005,\, 2.00)\,\mathrm{s}$ | Tetto CLI di default `--max-lambda 1.0` in `suggest_batch.py`. |
+| **$\eta_p$** | Viscosità polimerica | $(0.02,\, 0.98)\,\mathrm{Pa\cdot s}$ | $\eta_s = 1.0 - \eta_p$ derivata per mantenere $\eta_{\text{tot}} = 1.0\,\mathrm{Pa\cdot s}$. |
+| **$\alpha$** | Mobilità di Giesekus | $(0.00,\, 0.50)$ | $\alpha=0$ per Oldroyd-B/PTT. |
+| **$\varepsilon$** | Estensibilità PTT | $(0.00,\, 0.50)$ | Supporta `lPTT` lineare (default in `physics.py`) e `ePTT` esponenziale (`--ptt-form exp`). |
+| **$\mathbb{I}_{\text{Giesekus}}, \mathbb{I}_{\text{PTT}}$** | Indicatori modello | $\{0, 1\}$ | Codifica one-hot del modello costitutivo (`(0,0)` = Oldroyd-B). |
+| **$\log_{10}(N_{\text{pts}})$** | Densità mesh FEM | $(\log_{10} 5000,\, \log_{10} 130000)$ | `MESH_NODES`: `5k` (5.086), `12k` (12.760), `29k` (29.401), `52k` (52.648), `88k` (88.000), `125k` (125.000). |
 
 ---
 
-## 2. Metrica Target di Convergenza e Modello Surrogato (GP)
+## 2. Metrica Target, GP-ARD e Validazione LOO-CV
 
 ### A. Errore Parametrico Massimo
-Dai risultati storici registrati in `inverse_runs.csv`, estraiamo la severità dell'errore di inversione sui soli parametri attivi per il modello fluido considerato:
+Da `final_roll/output_4rollmill/inverse_runs.csv`, viene estratto l'errore massimo sui soli parametri attivi del modello considerato:
 $$E_{\text{param}}(\mathbf{x}) = \max\Big( |\text{err}_\lambda\%|,\, |\text{err}_{\eta_p}\%|,\, |\text{err}_\alpha\%|,\, |\text{err}_\varepsilon\%| \Big)$$
+modellato in scala logaritmica:
+$$z(\mathbf{x}) = \log_{10}\big(\max(E_{\text{param}},\, 0.05)\big), \qquad \gamma_{\log} = \log_{10}(10.0) = 1.0$$
 
-Poiché l'errore spazia da frazioni percentuali ($0.1\%$) a ordini di grandezza elevati ($>70\%$), il Gaussian Process modella la scala logaritmica:
-$$z(\mathbf{x}) = \log_{10}\big(\max(E_{\text{param}},\, 0.05)\big)$$
-
-Fissata la **soglia critica di buona convergenza a $\gamma = 10\%$**, la soglia nello spazio latente vale:
-$$\gamma_{\log} = \log_{10}(10.0) = 1.0$$
-
-### B. Gaussian Process Regressor con ARD
-Il modello surrogato impiega un kernel **Matérn 5/2** con *Automatic Relevance Determination* (ARD), che assegna una scala di lunghezza $\ell_i$ indipendente a ciascuna coordinata parametrica:
-$$d(\mathbf{x}, \mathbf{x}') = \sqrt{\sum_{i=1}^D \left(\frac{x_i - x'_i}{\ell_i}\right)^2}$$
-$$k(\mathbf{x}, \mathbf{x}') = \sigma_f^2 \left( 1 + \sqrt{5}d + \frac{5}{3}d^2 \right) \exp(-\sqrt{5}d) + \sigma_n^2 \delta(\mathbf{x}, \mathbf{x}')$$
-
-La predizione per un punto candidato $\mathbf{x}_*$ fornisce la media posteriore $\mu(\mathbf{x}_*)$ e l'**incertezza epistemica** $\sigma(\mathbf{x}_*)$ derivate da decomposizione di Cholesky:
-$$\mu(\mathbf{x}_*) = \mathbf{k}_*^T (K + \sigma_n^2 I)^{-1} \mathbf{y}, \qquad \sigma^2(\mathbf{x}_*) = k(\mathbf{x}_*, \mathbf{x}_*) - \mathbf{k}_*^T (K + \sigma_n^2 I)^{-1} \mathbf{k}_*$$
+### B. Gaussian Process Regressor con ARD Regolarizzata e LOO-CV Analitica
+Il modello surrogato in `active_learning/gp_boundary.py` impiega un kernel **Matérn 5/2** con *Automatic Relevance Determination* (ARD) su coordinate normalizzate in $[0, 1]^7$, con **bound regolarizzati sulle length-scale** $\ell_i \in [0.65, 2.50]$ per prevenire l'overfitting su dataset sparsi:
+$$d(\mathbf{x}, \mathbf{x}') = \sqrt{\sum_{i=1}^{7} \left(\frac{x_i - x'_i}{\ell_i}\right)^2}, \qquad k(\mathbf{x}, \mathbf{x}') = \sigma_f^2 \left( 1 + \sqrt{5}d + \frac{5}{3}d^2 \right) \exp(-\sqrt{5}d) + \sigma_n^2 \delta(\mathbf{x}, \mathbf{x}')$$
+Il modulo include inoltre il calcolo analitico esatto della **Leave-One-Out Cross-Validation (LOO-CV)** tramite matrice di precisione $K^{-1}$ (`compute_loo_metrics`: LOO-RMSE, $R^2_{\text{LOO}}$, NLPD e accuratezza di classificazione sulla soglia del $10\%$).
 
 ---
 
-## 3. Funzione di Acquisizione di Frontiera: *Straddle Heuristic*
+## 3. Funzione di Acquisizione: *Straddle* (con Opzione Cost-Aware)
 
-Per individuare con la massima efficienza i punti a cavallo della convergenza, utilizziamo l'euristica di **Straddle** (Bryan et al., 2005):
+L'euristica di **Straddle** (Bryan et al., 2005) bilancia esplorazione e prossimità al contorno $\gamma_{\log} = 1.0$:
 $$a(\mathbf{x}) = \beta_{\text{exp}} \cdot \sigma(\mathbf{x}) - \big| \mu(\mathbf{x}) - \gamma_{\log} \big|$$
-con parametro di esplorazione $\beta_{\text{exp}} = 1.96$ (intervallo di confidenza al 95%).
-
-Questa formulazione bilancia due forze opposte:
-1. **Esplorabilità pura ($\sigma(\mathbf{x})$)**: favorisce le aree dello spazio reologico inesplorate;
-2. **Prossimità alla frontiera ($-|\mu(\mathbf{x}) - \gamma_{\log}|$))**: penalizza pesantemente sia i casi "facili" (dove la PINN converge con certezza e non apporta nuova conoscenza), sia i casi palesemente divergenti.
+con default $\beta_{\text{exp}} = 1.96$. Quando è attivo il flag `--cost-aware`, l'acquisizione viene divisa per il costo computazionale stimato della mesh (`MESH_COST` in `config.py`, da $1.0$ per `5k` a $4.0$ per `125k`), favorendo mesh più leggere a parità di informazione di frontiera.
 
 ---
 
 ## 4. Algoritmo di Batching: *Kriging Believer*
 
-Poiché le simulazioni CFD su COMSOL e i successivi addestramenti PINN richiedono tempi non trascurabili, suggerire un singolo punto alla volta è inefficiente. Tuttavia, prendere i primi $k$ punti ad acquisition massima porterebbe a un collasso spaziale nello stesso cluster.
-
-L'algoritmo **Kriging Believer** implementato in `active_learning/gp_boundary.py` risolve il problema:
-1. Identifica il primo candidato ottimo: $\mathbf{x}_1 = \arg\max_{\mathbf{x}} a(\mathbf{x})$.
-2. Assegna una pseudo-osservazione pari alla predizione media attesa: $\hat{z}_1 = \mu(\mathbf{x}_1)$.
-3. Aggiorna temporaneamente la matrice di covarianza inserendo $(\mathbf{x}_1, \hat{z}_1)$. L'incertezza $\sigma(\mathbf{x}_1)$ si azzera localmente.
-4. Ricalcola l'acquisition function: il nuovo massimo $\mathbf{x}_2$ si troverà forzatamente in un'altra area critica non ridondante.
-5. Itera fino a completare il batch ($k=3$).
+Per proporre un batch diversificato di $k$ esperimenti senza collassare in un singolo cluster (`active_learning/gp_boundary.py`):
+1. Seleziona $\mathbf{x}_1 = \arg\max_{\mathbf{x}} a(\mathbf{x})$.
+2. Assegna la pseudo-osservazione $\hat{z}_1 = \mu(\mathbf{x}_1)$ al set di training temporaneo.
+3. Esegue un nuovo `gp_temp.fit(X_curr, y_curr)` (ri-ottimizzando gli iperparametri via L-BFGS-B con il punto fittizio) per aggiornare la varianza posteriore e azzerare localmente $\sigma(\mathbf{x}_1)$.
+4. Ripete fino a completare il batch (`--batch-size`, default $3$).
 
 ---
 
-## 5. Uso Operativo e Opzioni CLI
+## 5. Uso Operativo, CLI e Output Grafico
 
-Il modulo risiede interamente in `active_learning/`:
 ```powershell
-# Esecuzione standard non vincolata (Batch di 3 esperimenti)
+# Esecuzione standard (batch=3, max-lambda=1.0)
 .\venv\Scripts\python active_learning/suggest_batch.py
 
-# Esecuzione con forzatura di diversità sui modelli costitutivi (Oldroyd-B, Giesekus, PTT)
-.\venv\Scripts\python active_learning/suggest_batch.py --diverse-models
+# Batch diversificato sui 3 modelli costitutivi e acquisizione cost-aware
+.\venv\Scripts\python active_learning/suggest_batch.py --diverse-models --cost-aware
 
-# Esecuzione focalizzata su un singolo modello
-.\venv\Scripts\python active_learning/suggest_batch.py --model Oldroyd-B
+# Opzioni principali disponibili in suggest_batch.py
+# --model {Oldroyd-B,Giesekus,PTT}  --batch-size N  --beta 1.96  --threshold 10.0
+# --composition {exact,surrogate}  --max-lambda 1.0  --diverse-models  --cost-aware
 ```
 
-Lo script produce sia l'output tabellare formattato secondo la convenzione di nomenclatura `4_roll_mill_L{lambda}-P{etap}-S{etas}-A{alpha}-E{eps}_M{mesh}.csv`, sia la mappa grafica 2D in `active_learning/plots/convergence_boundary_doe.png`.
+Lo script stampa la tabella dei candidati con naming COMSOL `4_roll_mill_L{lambda}-P{etap}-S{etas}-A{alpha}-E{eps}_M{mesh}.csv` e genera un **diagramma diagnostico a 3 pannelli** in `active_learning/plots/convergence_boundary_doe.png` (proiezioni 2D per Oldroyd-B $\lambda$ vs $\eta_p$, Giesekus $\lambda$ vs $\alpha$, PTT $\lambda$ vs $\varepsilon$).
 
 ---
 
@@ -92,5 +78,5 @@ Lo script produce sia l'output tabellare formattato secondo la convenzione di no
 - [[Viscoelastic_Training]]
 - [[Viscoelastic_Fluids]]
 - [[High_Weissenberg_Number_Problem]]
-- [[ViscoelasticNet_Full model]]
+- [[ViscoelasticNet]]
 - [[Mesh_Convergence_Protocol]]

@@ -44,9 +44,11 @@ $$\alpha = 0.5 \cdot \sigma(r_\alpha) \in [0, 0.5], \qquad \varepsilon = \operat
 To determine whether the physical flow field inherently contains sufficient information to decouple $\lambda, \eta_p$, and $\eta_s$, rigorous offline least-squares and Singular Value Decomposition (SVD) tests were conducted directly on exact numerical simulation fields.
 
 ### 1. Rheological Identifiability & SVD Conditioning
+*(Convention: `*` denotes dimensionless quantities; bare symbols denote dimensional quantities.)*
+
 The dimensionless Oldroyd-B constitutive equation relates the stress tensor $\boldsymbol{\tau}^*$ to the deformation tensor $\mathbf{D}^*$:
-$$\boldsymbol{\tau}^* + Wi \overset{\triangledown}{\boldsymbol{\tau}^*} = 2 \tilde{\eta}_p \mathbf{D}^*$$
-where $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$ and $\tilde{\eta}_p = \frac{\eta_p}{\eta_0}$.
+$$\boldsymbol{\tau}^* + Wi \overset{\triangledown}{\boldsymbol{\tau}^*} = 2 \mu_p^* \mathbf{D}^*$$
+where $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$ and $\mu_p^* = \frac{\eta_p}{\eta_0}$.
 
 The sensitivity matrix $J_{\text{con}}$ evaluated across all spatial collocation points decomposes into two orthogonal directions associated with the upper-convected derivative $\overset{\triangledown}{\boldsymbol{\tau}}$ and the deformation rate tensor $\mathbf{D}$:
 - Singular values: $\sigma_1 = 385.1, \quad \sigma_2 = 286.5$
@@ -102,9 +104,9 @@ Gaussian noise ($\mathcal{N}(0, \sigma^2)$) was added to the observational field
 
 ### Key Physical & Algorithmic Takeaways:
 1. **Rheological Robustness**: The constitutive inversion $(\lambda, \eta_p)$ remains remarkably stable even under $1\%$ noise ($<7.5\%$ error), confirming that physical identifiability is structurally sound and not a numerical artifact of pristine data.
-2. **Finite Difference Breakdown vs. PINN Autograd Advantage**:
-   - The collapse of $\eta_s$ under noise is an artifact of **discrete numerical differentiation** (where finite differences act as noise amplifiers), not an intrinsic failure of momentum physics.
-   - **PINN Advantage**: The neural network acts as a smooth, continuous global approximator. Derivatives are evaluated via **exact analytical automatic differentiation (Autograd)** on the learned neural manifold, filtering high-frequency noise and preserving the viscous Laplacian signal $\nabla^2 \mathbf{u}$.
+2. **Finite Difference Noise vs. PINN Autograd Smoothness**:
+   - The rapid degradation of $\eta_s$ from $1.03\%$ to $\sim 99\%$ under discrete differentiation confirms how sensitive high-order derivatives are to observation noise.
+   - However, even with smooth Autograd derivatives on the PINN manifold, **$\eta_s$ remains structurally/practically non-identifiable in the inverse problem without pressure data**, as proven in [[Solvent_Viscosity_Non_Identifiability]].
 
 ---
 
@@ -114,7 +116,7 @@ In previous iterations (Run 010), coupling $Re = \frac{\rho U H}{\eta_{\text{tot
 $$\eta_{\text{tot}} \downarrow \quad \implies \quad Re \uparrow \quad \implies \quad \beta \to 0, \quad \eta_{\text{tot}} \to 0.027\ \text{Pa}\cdot\text{s}, \quad L_2(p) \approx 258\%$$
 
 ### Structural Countermeasures:
-1. **Scale Decoupling**: Scale Reynolds $Re_{\text{scale}} = \frac{\rho U H}{\eta_0}$ is fixed/frozen per training block via [[Adaptive_Nondimensionalization]].
+1. **Scale Decoupling**: Scale Reynolds $Re_{\text{scale}} = \frac{\rho U_{\text{ref}} H_{\text{ref}}}{\eta_0}$ uses a fixed constant reference viscosity $\eta_0$ (`ETA_0 = 2.0` in `final_roll/`; see [[Adaptive_Nondimensionalization]]).
 2. **Decoupled Two-Phase Optimization**: Phase 1 robustly identifies constitutive parameters $(\lambda, \eta_p, \alpha, \varepsilon)$ with frozen pressure; Phase 2 solves for the hydrodynamic pressure field $p$ (see [[Solvent_Viscosity_Non_Identifiability]] for why $\eta_s$ cannot be independently discovered from kinematics).
 3. **Multi-Start Verification**: Testing across multiple random initializations spanning orders of magnitude to confirm global basin of attraction.
 
@@ -138,26 +140,28 @@ To verify whether this behavior was an optimization artifact (such as Softplus s
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | **Baseline Locale (PC)** | Softplus, No Warmup | 0.4211 (-57.9%) | 0.2128 (-57.4%) | 0.5054 (+1.1%) | $1.70 \times 10^{-4}$ |
 | **Run 1 (Kaggle)** | Softplus, **Warmup 8k** | 0.4221 (-57.8%) | 0.2130 (-57.4%) | 0.5047 (+0.9%) | $1.22 \times 10^{-4}$ |
-| **Run 2 (Kaggle)** | **EpsExp**, No Warmup | 0.4284 (-57.2%) | 0.2168 (-56.6%) | 0.5062 (+1.2%) | $2.10 \times 10^{-4}$ |
-| **Run 3 (Kaggle)** | **EpsExp**, **Warmup 8k** | 0.4284 (-57.2%) | 0.2168 (-56.6%) | 0.5062 (+1.2%) | $2.10 \times 10^{-4}$ |
+| **Run 2 (Kaggle, ablation)** | **EpsExp** *(removed in prod)*, No Warmup | 0.4284 (-57.2%) | 0.2168 (-56.6%) | 0.5062 (+1.2%) | $2.10 \times 10^{-4}$ |
+| **Run 3 (Kaggle, ablation)** | **EpsExp** *(removed in prod)*, **Warmup 8k** | 0.4284 (-57.2%) | 0.2168 (-56.6%) | 0.5062 (+1.2%) | $2.10 \times 10^{-4}$ |
 
-The exact convergence across disparate optimization manifolds proves that the minimum is a **structural property of the boundary-supervised PDE**, not an optimization defect.
+The exact convergence across disparate optimization manifolds proves that the minimum is a **structural property of the boundary-supervised PDE**, not an optimization defect. *(Following this ablation, `--eps-param exp` was removed from `final_roll/src/physics.py`, keeping `softplus` as the single parameterization.)*
 
 ### 3. The Linear Relaxation Rate Law
 Plotting the recovered relaxation rate $\frac{1}{\lambda_{\text{est}}}$ against the true non-linear parameter $\varepsilon_{\text{true}}$ reveals an exact affine relationship:
 $$\frac{1}{\lambda_{\text{est}}} = \frac{1}{\lambda_{\text{true}}} + C \cdot \varepsilon_{\text{true}}$$
 Empirical verification:
 - $\varepsilon = 0.1 \implies 1/\lambda_{\text{est}} = 1.936\,\text{s}^{-1}$
-- $\varepsilon = 0.3 \implies 1/\lambda_{\text{est}} = 2.334\,\text{s}^{-1} \implies \Delta(1/\lambda) = 0.398$ (per $\Delta\varepsilon = 0.2$)
+- $\varepsilon = 0.3 \implies 1/\lambda_{\text{est}} = 2.334\,\text{s}^{-1}$ (from $0.4284\,\text{s}$ ablation; $2.375\,\text{s}^{-1}$ from $0.4211\,\text{s}$ baseline) $\implies \Delta(1/\lambda) = 0.398$ (per $\Delta\varepsilon = 0.2$)
 - $\varepsilon = 0.5 \implies 1/\lambda_{\text{est}} = 2.723\,\text{s}^{-1} \implies \Delta(1/\lambda) = 0.389$ (per $\Delta\varepsilon = 0.2$)
 $$\frac{\Delta(1/\lambda)}{\Delta\varepsilon} \approx 1.97 \approx 2.0$$
 
 ### 4. Physical Derivation: Shear-Thinning Absorption into an Equivalent Oldroyd-B Fluid
-Dividing the PTT constitutive equation by $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$:
-$$\left( \frac{1}{Wi} + \frac{\varepsilon}{\mu_p} \text{tr}(\boldsymbol{\tau}) \right) \boldsymbol{\tau} + \overset{\triangledown}{\boldsymbol{\tau}} = 2 \left(\frac{H_{\text{ref}}}{U_{\text{ref}}}\right) \frac{\mu_p}{\lambda} \mathbf{D}$$
-Because the only stress boundary conditions are imposed along the rotating rollers (predominantly shear flow), the trace of the extra-stress tensor $\langle \text{tr}(\boldsymbol{\tau}) \rangle \approx 1.4$ acts as an effective scalar drag multiplier.
-The non-linear softening term $\frac{\varepsilon}{\mu_p}\text{tr}(\boldsymbol{\tau})$ is absorbed into an effective Weissenberg number:
-$$\frac{1}{Wi_{\text{eff}}} = \frac{1}{Wi} + \frac{\varepsilon}{\mu_p} \langle \text{tr}(\boldsymbol{\tau}) \rangle$$
+Dividing the dimensionless PTT constitutive equation by $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$ (using $\mu_p^* = \eta_p/\eta_0$ and $\boldsymbol{\tau}^* = \boldsymbol{\tau}/\tau_{\text{ref}}$):
+$$\left( \frac{1}{Wi} + \frac{\varepsilon}{\mu_p^*} \operatorname{tr}(\boldsymbol{\tau}^*) \right) \boldsymbol{\tau}^* + \overset{\triangledown}{\boldsymbol{\tau}^*} = 2 \frac{\mu_p^*}{Wi} \mathbf{D}^*$$
+Equivalently, in dimensional form (dividing by $\lambda$, with $G = \eta_p / \lambda$):
+$$\left( \frac{1}{\lambda} + \frac{\varepsilon}{\eta_p} \operatorname{tr}(\boldsymbol{\tau}) \right) \boldsymbol{\tau} + \overset{\triangledown}{\boldsymbol{\tau}} = 2 G \mathbf{D}$$
+Because the only stress boundary conditions are imposed along the rotating rollers (where high shear gradients dominate without extensional residence time at a stagnation point), the effective trace of the extra-stress tensor $\langle \operatorname{tr}(\boldsymbol{\tau}^*) \rangle$ acts as a scalar drag multiplier.
+The non-linear softening term $\frac{\varepsilon}{\mu_p^*}\operatorname{tr}(\boldsymbol{\tau}^*)$ is absorbed into an effective Weissenberg number:
+$$\frac{1}{Wi_{\text{eff}}} = \frac{1}{Wi} + \frac{\varepsilon}{\mu_p^*} \langle \operatorname{tr}(\boldsymbol{\tau}^*) \rangle$$
 Consequently, an Oldroyd-B fluid ($\varepsilon = 0$) with reduced relaxation time $\lambda_{\text{eff}} \approx 0.42\,\text{s}$ and viscosity $\mu_{p,\text{eff}} \approx 0.21\,\text{Pa}\cdot\text{s}$ generates identical boundary stress and bulk velocity fields to a PTT fluid with $\lambda = 1.0\,\text{s}, \mu_p = 0.5\,\text{Pa}\cdot\text{s}, \varepsilon = 0.3$.
 Because linear models feature lower curvature in the loss landscape, gradient-based PINN optimizers are naturally pulled toward the equivalent linear Oldroyd-B attractor.
 
@@ -186,9 +190,11 @@ Using the offline diagnostic tool (`scratch/offline_sensitivity_collinearity.py`
 
 | Flow Region | Kinematic Index $\bar{\xi}$ | Collinearity $|\cos\theta_{\varepsilon,\lambda}|$ | Correlation $|\rho_{\varepsilon,\lambda}|$ | Correlation $|\rho_{\varepsilon,\mu_p}|$ | Condition Number $\kappa(C)$ |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Roller Boundary (Shear BCs)** | $+0.825$ | **0.4194** | **0.4132** | **0.9115** | **$1.70 \times 10^3$** |
+| **Roller Boundary (Supervised BCs)** | $+0.825$ | **0.4194** | **0.4132** | **0.9115** | **$1.70 \times 10^3$** |
 | **Global Domain (Bulk)** | $+0.721$ | 0.5133 | 0.4612 | 0.8905 | $1.39 \times 10^2$ |
 | **Extensional Core $\Omega_{\text{ext}}$** | **$+0.836$** | **0.5321** | **0.5765** | **0.6974** | **$1.72 \times 10^1$** |
+
+*(Note: $\bar{\xi}$ is the Astarita kinematic index, where $+1$ is pure extension, $0$ simple shear, $-1$ rigid rotation; near the rotating rollers in Stokes flow vorticity is also small, so the key physical distinction from the central core is the **deformation history / residence time** at the stagnation point rather than instantaneous $\bar{\xi}$ alone.)*
 
 **Rigorous Interpretation**:
 *The sensitivity analysis indicates that the extensional core provides a substantially better-conditioned parameter-sensitivity structure than the roller boundaries, with the condition number decreasing from approximately $1.7 \times 10^3$ to $17.2$. This result is consistent with the theoretical role of the PTT nonlinear stress-dependent correction, whose contribution becomes more pronounced as the extensional stress increases. The extensional region therefore represents a promising location for improving the identifiability of the extensibility parameter $\varepsilon$, although full parameter identifiability must ultimately be assessed from the inverse problem itself.*
@@ -227,7 +233,7 @@ Focusing on the central extensional core $\Omega_{\text{ext}} = \{ (x, y) : |x -
 
 ---
 
-### 9. Implications for Experimental Rheometry & Thesis
+### 10. Implications for Experimental Rheometry & Thesis
 - **Practical Identifiability Limit**: With boundary-only stress data and bulk velocity, PTT fluids at high Weissenberg ($Wi > 1$) cannot be decoupled from equivalent linear Oldroyd-B fluids.
 - **Resolution Strategy**: Resolving $\varepsilon$ requires extensional stress data in the bulk, specifically optical birefringence measurements along the central stagnation streamline ($x=x_c, y=y_c$), where extensional stress growth diverges between Oldroyd-B and PTT.
 
@@ -235,7 +241,7 @@ Focusing on the central extensional core $\Omega_{\text{ext}} = \{ (x, y) : |x -
 
 ## Global Parameter Identifiability vs. Local Stress Field Fidelity at High Weissenberg
 
-In the benchmark run on Oldroyd-B with $Wi = 1.2$ and quasi-absence of solvent ($\beta_s = 0.02, \eta_p = 0.98, \eta_s = 0.02$) on an ultralight mesh ($M=5\text{k}$, 5,086 points), an extraordinary decoupling was observed between global parameter estimation and local stress reconstruction:
+In the benchmark run on Oldroyd-B with $\lambda = 1.2\,\text{s}$ ($Wi = 2.00$, since $U_{\text{ref}}/H_{\text{ref}} \approx 1.667\,\text{s}^{-1}$) and quasi-absence of solvent ($\beta_s = 0.02, \eta_p = 0.98, \eta_s = 0.02$) on an ultralight mesh ($M=5\text{k}$, 5,086 points), an extraordinary decoupling was observed between global parameter estimation and local stress reconstruction:
 
 ### 1. Experimental Evidence (Run `[2026-09-26_15-44]`)
 - **Kinematics Fidelity**: $L_2$ error on $(u, v) \le \mathbf{0.80\%}$.
@@ -265,7 +271,7 @@ The complete mesh convergence study on Giesekus ($L=0.7, \alpha=0.35, \eta_p=0.5
 ## References & Back-links
 - [[Solvent_Viscosity_Non_Identifiability]] (Structural non-identifiability theorem of solvent viscosity in the 4-roll mill)
 - [[High_Weissenberg_Number_Problem]] (Boundary layer scaling, Oldroyd-B vs PTT singularities)
-- [[ViscoelasticNet_Full model]] (Unified constitutive model and non-linear parameterization)
+- [[ViscoelasticNet]] (Unified constitutive model and non-linear parameterization)
 - [[Adaptive_Nondimensionalization]] (Block-wise scaling protocol)
 - [[Soft_Anti_Drift]] (Kinematic stabilization during momentum training)
 - [[Staged_Training_Procedure]] (Multi-stage training workflow)

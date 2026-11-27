@@ -1,15 +1,11 @@
-# Method: DeepXDE
+# [LITERATURE ONLY — NOT USED IN PROJECT] DeepXDE
 
-DeepXDE is a popular library for Physics-Informed Machine Learning, designed to simplify the implementation of PINNs.
+> [!NOTE] Stato nel Codebase (`final_roll/`)
+> Libreria esterna di riferimento citata in letteratura ([[Hazra_et_al_Convective_Heat_Transfer]]). Tutto il codebase del progetto (`final_roll/` e `Prep-tests/`) è implementato in **PyTorch puro** senza dipendenza da DeepXDE.
 
-## Features
-- **Library Independence**: Supports TensorFlow and PyTorch as backends.
-- **Complex Geometries**: Built-in support for sampling in irregular domains.
-- **Standardized API**: Provides clear abstractions for defining domains, PDEs, and boundary conditions.
-
-## Usage in Literature
-- Employed in [[Hazra_et_al_Convective_Heat_Transfer]] for jet impingement cooling analysis.
+DeepXDE (Lu et al.) is an open-source library for Physics-Informed Machine Learning supporting TensorFlow and PyTorch backends, irregular domain sampling, and standardized PDE/BC APIs.
 
 ## Related
 - **Topics**: [[PINN_Fundamentals]]
+- **Literature**: [[Hazra_et_al_Convective_Heat_Transfer]]
 - **Reference**: https://github.com/lululxvi/deepxde

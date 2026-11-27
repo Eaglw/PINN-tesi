@@ -28,18 +28,21 @@ The optimizer reduces $\eta_{\text{tot}}$ to artificially alter the relative wei
 
 To eliminate this spurious feedback loop, the system defines:
 
-1. **Independent Dimensionless Viscosities**:
-   $$\tilde{\eta}_s = \frac{\eta_s}{\eta_0}, \qquad \tilde{\eta}_p = \frac{\eta_p}{\eta_0}$$
-2. **Fixed/Block-Frozen Scale Reynolds Number**:
+1. **Independent Dimensionless Viscosities** (`*` = dimensionless):
+   $$\mu_s^* = \frac{\mu_s}{\eta_0}, \qquad \mu_p^* = \frac{\mu_p}{\eta_0}$$
+2. **Fixed Scale Reynolds Number (`ETA_0 = 2.0` fixed buffer in `final_roll/src/physics.py`)**:
    $$Re_{\text{scale}} = \frac{\rho U_{\text{ref}} H_{\text{ref}}}{\eta_0}$$
-   where $\eta_0$ is **strictly not a trainable parameter** and does not backpropagate gradients.
+   where $\eta_0$ is **strictly a constant non-trainable buffer** and never backpropagates gradients.
 3. **Physical Parameters Computed A Posteriori**:
-   $$\eta_{\text{tot}} = \eta_s + \eta_p, \qquad \beta = \frac{\eta_s}{\eta_s + \eta_p}, \qquad Re_{\text{phys}} = \frac{\rho U_{\text{ref}} H_{\text{ref}}}{\eta_{\text{tot}}}$$
+   $$\mu_{\text{tot}} = \mu_s + \mu_p, \qquad \beta = \frac{\mu_s}{\mu_s + \mu_p}, \qquad Re_{\text{phys}} = \frac{\rho U_{\text{ref}} H_{\text{ref}}}{\mu_{\text{tot}}}$$
    These values are derived strictly after training and are never exposed to the loss graph.
 
 ---
 
-## Block-Wise Adaptive Update Protocol
+## [PROPOSED — NOT IMPLEMENTED IN `final_roll/`] Block-Wise Adaptive Update Protocol
+
+> [!NOTE] Stato nel Codice Reale (`final_roll/`)
+> Il protocollo adattivo a blocchi ($K = 2000$ epoche con EMA di $\eta_0$) descritto qui sotto **non è implementato** nel codebase attuale. In `final_roll/src/physics.py`, `eta_0` rimane costantemente fisso al valore iniziale (`ETA_0 = 2.0` nei main inversi, `1.0` in `train_direct_kaggle.py`), poiché l'invarianza di gauge dimostrata nella Sezione seguente rende inutile l'aggiornamento periodico in Fase 1.
 
 To ensure that the dimensionless PDE remains well-conditioned ($O(1)$ residuals) without creating rapid feedback instabilities, $\eta_0$ is updated periodically in discrete blocks rather than per-step.
 
@@ -89,8 +92,8 @@ $$\boldsymbol{\tau} + \lambda \overset{\nabla}{\boldsymbol{\tau}} = 2 \eta_p \ma
 Nondimensionalized by characteristic scales $U_{\text{ref}}$, $H_{\text{ref}}$, and scaling stress $\tau_0 = \eta_0 \frac{U_{\text{ref}}}{H_{\text{ref}}}$ with Weissenberg number $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$:
 $$\boldsymbol{\tau}^* + Wi \overset{\nabla*}{\boldsymbol{\tau}^*} - 2 \frac{\eta_p}{\eta_0} \mathbf{D}^* = \mathbf{0}$$
 
-In the neural network implementation, stress is predicted via normalized head $\mathbf{N}_\tau \in [-1, 1]$ scaled by $\tau_{\text{scale}}$:
-$$\boldsymbol{\tau}^* = \mathbf{N}_\tau \cdot \tau_{\text{scale}}$$
+In the neural network implementation, stress is predicted via normalized head $\mathbf{N}_\tau \in [-1, 1]$ scaled by $\tau_{\text{scale}}$ *(evolved in `final_roll/` into per-component `tau_scale_vec = [s_xx, s_xy, s_yy]` of shape `(1, 3)`)*:
+$$\boldsymbol{\tau}^* = \mathbf{N}_\tau \odot \boldsymbol{\tau}_{\text{scale}}$$
 
 Dividing the constitutive PDE residual by $\tau_{\text{scale}}$ to normalize it to $O(1)$:
 $$\mathbf{R}^*_{\text{const}} = \mathbf{N}_\tau + Wi \overset{\nabla*}{\mathbf{N}}_\tau - 2 \left( \frac{\eta_p}{\eta_0 \cdot \tau_{\text{scale}}} \right) \mathbf{D}^*$$
@@ -117,23 +120,23 @@ In the 4-roll mill geometry, $\tau_{d,\max} \approx 4.09\ \text{Pa}$ and $\tau_{
 
 When clamped to $1.0$, $\eta_0$ failed to cancel out in the constitutive residual denominator. For $\eta_0 = 5.0$, the constitutive residual dropped by $5/2.45 \approx 2.04\times$, causing the PDE loss to collapse by a factor of $\sim 4.2\times$ and gradient flow to stall.
 
-**Resolution**: Clamping was updated to a non-zero guardrail:
+**Resolution (`final_roll/src/utils.py`)**: Clamping was updated to a non-zero guardrail on per-component scales (`tau_scale_vec = [s_xx, s_xy, s_yy]`) and `p_scale`:
 ```python
-# Fixed scale invariance
-tau_scale = max(float(max_tau_nd), 1e-6)
+# Fixed scale invariance (per-component in final_roll/src/utils.py)
+tau_scale_vec = np.maximum(max_tau_components_nd, 1e-6)
 p_scale = max(float(max_p_nd), 1e-6)
 ```
 This restores exact mathematical gauge-invariance across all values of $\eta_0$.
 
 ### 3. Empirical Hardcaps and FP32 Stability Zones
 
-Benchmarking across orders of magnitude ($\eta_0 \in [0.05, 10.0]\ \text{Pa}\cdot\text{s}$) revealed three distinct operational regimes under single-precision floating point (FP32/TF32):
+Benchmarking across orders of magnitude ($\eta_0 \in [0.05, 10.0]\ \text{Pa}\cdot\text{s}$) revealed three distinct operational regimes under single-precision floating point (FP32, with TF32 disabled):
 
 | Operational Regime | $\eta_0$ Range [$\text{Pa}\cdot\text{s}$] | $\tau_{\text{scale}}$ | Convergence Behavior | Numerical Precision |
 | :--- | :---: | :---: | :--- | :--- |
 | **Bit-for-Bit Exact Core (Sweet Spot)** | **$0.50 \le \eta_0 \le 2.00$** | $1.22 - 4.91$ | Trajectories of $\mu_p(t), \lambda(t)$, and all loss components are **100% coincident** at every epoch. | **$\le 10^{-16}$** (identical to double precision) |
 | **Asymptotic Convergence Basin** | **$0.20 \le \eta_0 \le 5.00$** | $0.49 - 12.27$ | Trajectories experience slight dynamic range shifts in early epochs (~150 ep delay), but converge to identical physical parameters ($\Delta \mu_p \le 0.36\%$). | Within FP32 machine precision ($\approx 10^{-7}$) |
-| **Numerical Hardcaps (Avoid in FP32)** | **$\eta_0 < 0.10$** or **$\eta_0 > 5.00$** | $> 25$ or $< 0.45$ | Dynamic range mismatch between velocity derivatives and stress tensors induces gradient stiffness or underflow in Tensor Cores. | Loss of optimization stability |
+| **Numerical Hardcaps (Avoid in FP32)** | **$\eta_0 < 0.10$** or **$\eta_0 > 5.00$** | $> 25$ or $< 0.45$ | Dynamic range mismatch between velocity derivatives and stress tensors induces gradient stiffness or underflow in FP32 mantissa. | Loss of optimization stability |
 
 #### Empirical Data (Benchmark 2500 Epochs Adam, Seed 123)
 | $\eta_0$ [$\text{Pa}\cdot\text{s}$] | Learned $\mu_p$ [$\text{Pa}\cdot\text{s}$] (True: 0.90) | Learned $\lambda$ [s] (True: 0.050) | Relative Error $\mu_p$ | Relative Error $\lambda$ | Coincidence vs Reference ($\eta_0 = 2.0$) |

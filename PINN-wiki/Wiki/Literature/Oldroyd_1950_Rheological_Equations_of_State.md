@@ -3,7 +3,7 @@
 ## Summary
 - **Author**: James G. Oldroyd (*Proceedings of the Royal Society of London. Series A*, Vol. 200, No. 1063, pp. 523–541, 1950).
 - **Core Focus**: Seminal mathematical paper that established the modern principle of **Material Frame Indifference** (Objectivity) and formulated observer-invariant differential constitutive equations for non-Newtonian, viscoelastic liquids.
-- **Role in Project**: The primary historical and theoretical authority for the derivation of the **Upper-Convected Time Derivative (UCTD)** and the 8-constant Oldroyd model whose reduced form constitutes the **Oldroyd-B** (or convected Jeffreys) model used across the entire PINN-tesi research.
+- **Role in Project**: The primary historical and theoretical authority for the derivation of the **Upper-Convected Time Derivative (UCTD)** and the **Oldroyd-B** (or convected Jeffreys) model used across the entire PINN-tesi research.
 
 ---
 
@@ -24,9 +24,9 @@
   - $\boldsymbol{u} \cdot \nabla \boldsymbol{\tau}$: Convective transport of stress by the macroscopic flow.
   - $- (\nabla \boldsymbol{u})^T \cdot \boldsymbol{\tau} - \boldsymbol{\tau} \cdot \nabla \boldsymbol{u}$: Tensorial rotation and stretching of the internal stress field caused by the spatial velocity gradient $\nabla \boldsymbol{u}$.
 
-### 3. The Oldroyd 8-Constant Model and Reduction to Oldroyd-B
-- Oldroyd proposed a general differential relation involving up to 8 scalar material constants relating the extra-stress tensor $\boldsymbol{T}$ and the rate-of-strain tensor $\boldsymbol{D} = \frac{1}{2}\left[ \nabla \boldsymbol{u} + (\nabla \boldsymbol{u})^T \right]$.
-- When simplified to describe a dilute suspension of non-interacting Hookean elastic dumbbells in a Newtonian solvent, the model reduces to the **Oldroyd-B** (or convected Jeffreys) constitutive equation:
+### 3. Reduction to Oldroyd-B (and Historical Note on the 1958 8-Constant Model)
+- In the 1950 paper, Oldroyd formulated the frame-indifferent convected equations and derived the **Oldroyd-A** and **Oldroyd-B** (convected Jeffreys) models; the full **8-constant Oldroyd model** was introduced in his subsequent 1958 paper (*Proc. R. Soc. Lond. A* 245, 278–297).
+- Describing a dilute suspension of non-interacting Hookean elastic dumbbells in a Newtonian solvent yields the **Oldroyd-B** constitutive equation relating extra-stress $\boldsymbol{T}$ and rate-of-strain $\boldsymbol{D} = \frac{1}{2}\left[ \nabla \boldsymbol{u} + (\nabla \boldsymbol{u})^T \right]$:
   $$ \boldsymbol{T} + \lambda_1 \overset{\nabla}{\boldsymbol{T}} = 2\eta_0 \left( \boldsymbol{D} + \lambda_2 \overset{\nabla}{\boldsymbol{D}} \right) $$
   where:
   - $\lambda_1$: Relaxation time (characterizing the elastic recovery rate of polymer chains).
@@ -64,6 +64,6 @@
 ---
 
 ## Related Concepts
-- **Topics**: [[Viscoelasticity]], [[Upper-convected time derivative]], [[Fluid_Dynamics]], [[Nondimensionalization]]
-- **Methods**: [[ViscoelasticNet]], [[ViscoelasticNet_Full model]], [[Log_Conformation_Tensor]]
-- **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]], [[Thesis_Chapter_02_Fluid_Dynamics_Guide]]
+- **Topics**: [[Viscoelasticity]], [[Upper_Convected_Time_Derivative]], [[Fluid_Dynamics]], [[Nondimensionalization]]
+- **Methods**: [[ViscoelasticNet]], [[Log_Conformation_Tensor]]
+- **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]]

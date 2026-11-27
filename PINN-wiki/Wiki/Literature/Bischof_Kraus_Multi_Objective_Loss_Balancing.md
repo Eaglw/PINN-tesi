@@ -40,6 +40,6 @@
 ---
 
 ## Related Concepts
-- **Topics**: [[Loss_Functions]], [[PINN_Fundamentals]], [[Inverse_Problems]], [[EMA_Smoothing]]
+- **Topics**: [[Loss_Functions]], [[PINN_Fundamentals]], [[Inverse_Problems]], [[Loss_History_Tracking]]
 - **Methods**: [[Dynamic_Weighting]], [[GPU_Optimization]], [[VRAM_Optimization]], [[Viscoelastic_Residual_Scaling]]
 - **Systems**: [[Viscoelastic_Fluids]], [[Viscoelastic_Training]], [[Harmonic_Oscillator]], [[CSTR_Modeling]]

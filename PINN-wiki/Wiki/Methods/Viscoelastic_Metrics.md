@@ -1,39 +1,36 @@
-# Viscoelastic Metrics
+# Method: Viscoelastic Metrics
 
 ## Overview
-A differenza dei problemi scalari (es. Heat2D), i sistemi viscoelastici richiedono la valutazione simultanea di 5 campi fisici interconnessi: $u, p, \tau_{xx}, \tau_{xy}, \tau_{yy}$. Le metriche aggregate sono necessarie per fornire un indice sintetico della performance del modello.
+La valutazione dei sistemi viscoelastici nel Four-Roll Mill richiede il monitoraggio simultaneo di **6 campi fisici interconnessi**: velocità $(u, v)$, pressione $p$ e componenti dell'extra-stress $(\tau_{xx}, \tau_{xy}, \tau_{yy})$ (più lo stretch polimerico opzionale `stretch` quando presente).
 
-## Technical Implementation
+---
 
-### 1. Errori Individuali
-Per ogni campo $f \in \{u, p, \tau_{xx}, \tau_{xy}, \tau_{yy}\}$, calcoliamo:
-- **L2 Relative Error**: $L2_f = \frac{\|f_{pred} - f_{exact}\|_2}{\|f_{exact}\|_2}$
-- **Max Relative Error**: $Max_f = \max \left( \frac{|f_{pred} - f_{exact}|}{|f_{exact}| + \epsilon} \cdot 100 \right)$
+## Active Implementation (`compute_l2_errors` in `final_roll/src/physics.py`)
 
-### 2. Metriche Aggregate
-Introdotte nel log del [[01_Log#2026-05-10|2026-05-10]]:
-- **L2_avg (Performance Globale)**: Media aritmetica degli errori L2 relativi di tutti i campi non-nulli.
-  $$ L2_{avg} = \frac{1}{N_{fields}} \sum L2_f $$
-  *Nota: I campi con soluzione esatta nulla (es. $\tau_{yy}$ nel Poiseuille) vengono esclusi per evitare divisioni per zero.*
-- **Max_global (Affidabilità Worst-case)**: Il valore massimo assoluto tra tutti i `Max_f`. Rappresenta il punto di massima deviazione fisica dell'intero sistema.
+### 1. Errori Relativi $L_2$ Globali (6 Campi)
+Per ciascun campo $f \in \{u, v, p, \tau_{xx}, \tau_{xy}, \tau_{yy}\}$, valutati a blocchi (`chunk_size=7000`) sull'intero dominio:
+$$ L_{2,f} = \frac{\|f_{\text{pred}} - f_{\text{exact}}\|_2}{\|f_{\text{exact}}\|_2 + 10^{-12}} $$
+*(Nei main script `train_4roll_main*.py`, vengono inoltre aggregate le medie `l2_uv_mean` e `l2_tau_diag_mean`.)*
 
-### 3. Metriche L2 Mascherate per lo Stress ad Alti Gradienti (Masked L2 > 5%)
-Nelle geometrie complesse (es. Four-Roll Mill), vaste porzioni del dominio presentano campi di extra-stress vicini allo zero, mentre gradienti estremamente ripidi e singolarità locali si concentrano negli stretti meati tra i rulli controrotanti. L'errore $L2$ relativo calcolato sull'intero dominio rischia di essere distorto da denominatori quasi nulli.
+### 2. Metriche $L_2$ Mascherate ad Alto Stress (Masked L2 $\ge 5\%$)
+Nelle geometrie complesse (es. Four-Roll Mill), vaste porzioni del dominio presentano extra-stress quasi nulli mentre i gradienti intensi si concentrano attorno ai rulli e al punto di ristagno. `compute_l2_errors` costruisce un'**unica maschera condivisa** basata sulla norma euclidea del tensore degli sforzi:
+$$ \|\boldsymbol{\tau}_{\text{exact}}(\mathbf{x})\| = \sqrt{\tau_{xx}^2 + \tau_{xy}^2 + \tau_{yy}^2} $$
+$$ \Omega_{\text{high}} = \left\{ \mathbf{x} \in \Omega \;\middle|\; \|\boldsymbol{\tau}_{\text{exact}}(\mathbf{x})\| \ge 0.05 \cdot \max_{\mathbf{x} \in \Omega} \|\boldsymbol{\tau}_{\text{exact}}(\mathbf{x})\| \right\} $$
+Su $\Omega_{\text{high}}$ viene valutato l'errore relativo mascherato separatamente per $\tau_{xx}, \tau_{xy}, \tau_{yy}$ (chiavi `tau_xx_masked`, `tau_xy_masked`, `tau_yy_masked`). *(Nota: la prima differenza di sforzi normali $N_1 = \tau_{xx} - \tau_{yy}$ **non** viene calcolata in `compute_l2_errors`.)*
 
-Per valutare fedelmente la qualità fisica della ricostruzione reologica nelle regioni di effettivo sforzo, viene calcolato l'**errore L2 mascherato** (`tau_masked`) isolando i nodi in cui l'ampiezza dello stress supera la soglia del 5% del valore massimo:
-$$
-\Omega_{\text{high}} = \left\{ \mathbf{x} \in \Omega \;\middle|\; |\tau_{\text{exact}}(\mathbf{x})| \ge 0.05 \cdot \max_{\mathbf{x}} |\tau_{\text{exact}}(\mathbf{x})| \right\}
-$$
-$$
-L2_{\tau,\text{masked}} = \frac{\|\tau_{\text{pred}} - \tau_{\text{exact}}\|_{2, \Omega_{\text{high}}}}{\|\tau_{\text{exact}}\|_{2, \Omega_{\text{high}}}}
-$$
-Questo indicatore viene calcolato separatamente per $\tau_{xx}, \tau_{xy}, \tau_{yy}$ e per la prima differenza delle tensioni normali $N_1 = \tau_{xx} - \tau_{yy}$, garantendo una diagnostica quantitativa priva di artefatti numerici dovuti a zone asintoticamente a riposo.
+### 3. Mappe di Errore nei Plot Diagnostici (`final_roll/src/utils.py`)
+In `generate_all_diagnostics()` (`global_fields.png` e `high_stress.png`), per ciascuno dei 6 campi vengono visualizzati:
+- **Errore Assoluto**: $|f_{\text{pred}} - f_{\text{exact}}|$
+- **Errore Relativo Classico (cutoff 5%)**: calcolato dove $|f_{\text{exact}}| \ge 0.05 \max |f_{\text{exact}}|$
+- **Errore Relativo Range-Scaled**: $|f_{\text{pred}} - f_{\text{exact}}| / (\max f_{\text{exact}} - \min f_{\text{exact}})$
 
-## Application
-Queste metriche vengono calcolate da `compute_l2_errors` in `final_roll/src/physics.py` e registrate sia nei log di addestramento che nei report finali di post-processing (vedi [[Postprocessing_and_Evaluation]]). Permettono un confronto rigoroso tra architetture ([[Tapered_Architectures]], SiLU vs Tanh) e tra i diversi regimi di elasticità ($Wi$).
+---
+
+## [LEGACY — `Prep-tests/` Only] Metriche Aggregate Storiche (`L2_avg`, `Max_global`, `Max_f`)
+Nei vecchi prototipi Poiseuille (`Prep-tests/Viscoelastic/Viscoelastic_main.py` e `Prep-tests/FourRollMill/Viscoelastic_main.py`, log 2026-05-10) venivano calcolati `Max_f`, la media globale `L2_avg` (su 5 campi senza `v` distinto) e `Max_global` in `results.csv`. Tali metriche **non** esistono in `final_roll/`.
 
 ## References
-- [[Viscoelastic_Plotting_Updates]]: Documentation of visualization overhaul.
 - [[Postprocessing_and_Evaluation]]: Standalone metric evaluation and diagnostic plots.
+- [[Loss_History_Tracking]]: Logging and plotting pipeline.
 - [[Viscoelastic_Training]]: Main experiment guide for viscoelastic fluid flows.
 - [[Viscoelastic_Fluids]]: Non-Newtonian stress discovery physics.

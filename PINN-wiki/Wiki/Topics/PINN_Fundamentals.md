@@ -37,5 +37,5 @@ Representing physical equations in nondimensional form is a common preprocessing
 - **Convergence**: Training can be slower than traditional methods for well-behaved problems, often requiring multi-stage optimization (see [[Staged_Precision_Strategy]]).
 
 ## Related
-- **Literature**: [[Klaudio_Peqini_PINNs]], [[Note_01_Framework]]
+- **Literature**: [[Klaudio_Peqini_PINNs]], `archive/early_notes/Note_01_Framework.md`
 - **Methods**: [[Dynamic_Weighting]], [[Staged_Precision_Strategy]]

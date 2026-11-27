@@ -1,6 +1,9 @@
-# PINN Viscoelastico — Perché l'Inverse Problem Fallisce in Canale Rettangolare
+# [LEGACY — Poiseuille 1D] Perché l'Inverse Problem Fallisce in Canale Rettangolare
 
-> **Contesto**: Analisi matematica completa del perché un problema inverso PINN per fluidi Giesekus/Oldroyd-B non può convergere in geometria rettangolare con flusso stazionario pienamente sviluppato (Poiseuille flow). Documento generato dalla sessione di debugging del 28 maggio 2026.
+> [!WARNING] Documento Storico (`Prep-tests/` — Poiseuille 1D, Maggio 2026)
+> Questa pagina documenta l'analisi preliminare sul vecchio codice Poiseuille 1D (`Prep-tests/Viscoelastic/`), **non** il solver di produzione 2D Four-Roll Mill (`final_roll/`). Alcune note implementative d'epoca (`torch.abs`, supervisione sugli stress interni) sono state **abbandonate** o vietate dalle convenzioni del progetto (`GEMINI.md`: mai passare stress interni COMSOL alla PINN; i parametri fisici oggi usano log-space, `0.5*sigmoid` e `softplus`).
+
+> **Contesto**: Analisi matematica del perché un problema inverso PINN per fluidi Oldroyd-B/Giesekus fallisce in geometria rettangolare 1D con flusso stazionario pienamente sviluppato (Poiseuille flow). Documento generato dalla sessione di debugging del 28 maggio 2026.
 
 ---
 
@@ -8,7 +11,7 @@
 
 ### 1.1 Architettura della PINN
 
-Il sistema risolve le equazioni di Navier-Stokes accoppiate al modello costitutivo Giesekus/PTT unificato. La rete neurale predice sei campi:
+Il sistema risolve le equazioni di Navier-Stokes accoppiate al modello costitutivo Giesekus/PTT unificato. La rete neurale produce 5 output scalari (da cui derivano 6 campi fisici $u, v, p, \tau_{xx}, \tau_{xy}, \tau_{yy}$):
 
 $$\mathcal{N}(x, y; \theta) \rightarrow [\psi, p, \tau_{xx}, \tau_{xy}, \tau_{yy}]$$
 
@@ -36,7 +39,7 @@ $$\tau_{xy} + \lambda \overset{\nabla}{\tau}_{xy} + \frac{\alpha\lambda}{\mu_p}\
 
 $$\tau_{yy} + \lambda \overset{\nabla}{\tau}_{yy} + \frac{\alpha\lambda}{\mu_p}(\tau_{xy}^2 + \tau_{yy}^2) = 2\mu_p \frac{\partial v}{\partial y} \tag{5}$$
 
-dove $\overset{\nabla}{\tau}$ è la derivata upper-convected:
+dove $\overset{\nabla}{\tau}$ è la derivata upper-convected (con convenzione $(\nabla\mathbf{u})_{ij} = \partial u_i / \partial x_j$):
 
 $$\overset{\nabla}{\tau}_{ij} = \frac{D\tau_{ij}}{Dt} - (\nabla \mathbf{u}) \cdot \tau - \tau \cdot (\nabla \mathbf{u})^T \tag{6}$$
 
@@ -84,21 +87,18 @@ Il sistema (10)-(12) ha:
 
 Il sistema è **sottovincolato di 1 grado di libertà**. Esiste una famiglia continua di soluzioni $\{\mu_s^*, \mu_p^*, \lambda^*, \alpha^*\}$ che soddisfano simultaneamente le equazioni (10)-(12) per qualsiasi dato di velocità.
 
-### 2.4 Perché il Profilo di Velocità Non Aiuta
+### 2.4 Perché il Profilo di Velocità Non Aiuta (Caso Oldroyd-B vs Giesekus)
 
 L'equazione del moto (1) in regime pienamente sviluppato diventa:
 
 $$\frac{dp}{dx} = \frac{\partial \tau_{xy}}{\partial y} + \mu_s \frac{\partial^2 u}{\partial y^2} \tag{13}$$
 
-Questa equazione vincola **solo la somma** $\mu_s + \mu_p$ (la viscosità totale), non la loro suddivisione. Il profilo parabolico $u(y)$ è identico per qualsiasi coppia $(\mu_s, \mu_p)$ tale che $\mu_s + \mu_p = \mu_{total}$.
+- **Nel caso Oldroyd-B ($\alpha = 0$)**: $\tau_{yy} = 0$, quindi da (11) segue $\tau_{xy} = \mu_p \dot{\gamma}$ esattamente newtoniano! L'equazione (13) vincola **solo la somma** $\mu_s + \mu_p$ (viscosità totale) e la soluzione analitica per il profilo di velocità è la parabola indipendente da $\lambda$:
+  $$u(y) = \frac{-\nabla p}{2(\mu_s + \mu_p)} y(L_y - y) \tag{14}$$
+  Infiniti valori di $\lambda$ generano la **stessa identica parabola**.
+- **Nel caso Giesekus ($\alpha > 0$)**: il modello è **shear-thinning**, quindi $\tau_{xy}(\dot{\gamma})$ da (10)–(12) dipende da $\lambda$ e $\alpha$ e il profilo $u(y)$ devia dalla parabola (diventando più piatto al centro). Tuttavia, anche in Giesekus, se si osserva il solo flusso stazionario unidirezionale a $1$ parametro di pressione, l'assenza di trasporto convettivo $(\mathbf{u}\cdot\nabla)\boldsymbol{\tau}=\mathbf{0}$ rende il problema algebrico altamente collineare e mal condizionato rispetto a $(\lambda, \alpha, \mu_p, \mu_s)$.
 
-**Dimostrazione formale**: La soluzione analitica per il profilo di velocità in Poiseuille viscoelastico è:
-
-$$u(y) = \frac{-\nabla p}{2(\mu_s + \mu_p)} y(L_y - y) \tag{14}$$
-
-Il parametro $\lambda$ non compare in (14). Infiniti valori di $\lambda$ generano la **stessa identica parabola**.
-
-### 2.5 Il Gradiente della Loss è Piatto rispetto a λ
+### 2.5 Il Gradiente della Loss in Flusso Pienamente Sviluppato
 
 Formalmente, il gradiente che aggiorna $\lambda$ durante il training è:
 
@@ -106,11 +106,9 @@ $$\frac{\partial \mathcal{L}}{\partial \lambda} = \sum_k \frac{\partial \mathcal
 
 dove $f_k \in \{f_u, f_v, f_{\tau_{xx}}, f_{\tau_{xy}}, f_{\tau_{yy}}\}$. In flusso pienamente sviluppato:
 
-- $\partial f_u / \partial \lambda = 0$ (λ non appare nell'equazione del moto 1D)
+- $\partial f_u / \partial \lambda = 0$ ($\lambda$ non appare nell'equazione del moto 1D)
 - $\partial f_v / \partial \lambda = 0$ (idem)
-- $\partial f_{\tau}/\partial \lambda$ dipende dai termini $\lambda \cdot \overset{\nabla}{\tau}$, ma questi sono **già zero** per (8)
-
-Rimane solo il termine algebrico $\alpha\lambda/\mu_p \cdot (\tau_{ij}^2)$, ma questo crea una **superficie di loss piatta** perché molteplici coppie $(\lambda, \alpha)$ producono lo stesso residuo.
+- In $\overset{\nabla}{\boldsymbol{\tau}}$ si annullano i termini avvettivi $(\mathbf{u}\cdot\nabla)\boldsymbol{\tau} = \mathbf{0}$ per (8), **non** l'intera derivata upper-convected ($\overset{\nabla}{\tau}_{xx} = -2\dot{\gamma}\tau_{xy} \neq 0$, e in Giesekus $\overset{\nabla}{\tau}_{xy} = -\dot{\gamma}\tau_{yy} \neq 0$ per Eq. 9). Tuttavia, in Oldroyd-B ($\alpha=0$) con sola supervisione $u(y)$, senza osservazione interna delle differenze di sforzo normale $\tau_{xx}$, il termine $\lambda\overset{\nabla}{\tau}_{xx}$ può essere compensato liberamente dall'output $\tau_{xx}$ senza violare il momento. In Giesekus ($\alpha>0$), la coppia $(\lambda, \alpha)$ resta fortemente degenerata lungo la stessa curva di viscosità di taglio $\eta(\dot{\gamma})$.
 
 ---
 
@@ -212,7 +210,8 @@ In questi casi i termini di trasporto nella derivata upper-convected sono non-nu
 
 ## 6. Soluzioni Pratiche
 
-### 6.1 Opzione A — Supervisione su Stress Interni
+### 6.1 Opzione A (Storica / Vietata nel Progetto) — Supervisione su Stress Interni
+> *(Nota: In `final_roll/` è tassativamente vietato passare dati di stress interni alla PINN; la supervisione sugli stress è consentita solo come BC sui rulli rotanti nel Four-Roll Mill.)*
 
 Aggiungere una loss di dati su punti interni del dominio:
 

@@ -1,47 +1,58 @@
-# Method: ViscoelasticNet
+# Method: ViscoelasticNet (Unified Multi-Head PINN Framework)
 
 ## Overview
-ViscoelasticNet is a deep learning framework designed to solve both forward and inverse problems in viscoelastic fluid mechanics. It extends the standard PINN approach by incorporating constitutive laws directly into the loss function.
+**ViscoelasticNet** (inspired by [[Thakur_et_al_ViscoelasticNet]] and evolved in `final_roll/src/`) is a multi-head Physics-Informed Neural Network framework for solving direct and inverse 2D steady viscoelastic flows (**Oldroyd-B, Linear PTT, Exponential PTT, and Giesekus**) on the Four-Roll Mill geometry.
 
-## Technical Implementation
-Key features of the current repository implementation:
-- **Stream Function Formulation**: Velocity is derived from a stream function network ($u = \psi_y, v = -\psi_x$), ensuring divergence-free flow ($\nabla \cdot \mathbf{u} = 0$) by construction.
-- **Multi-Network Architecture**: Uses `ViscoelasticCombinedModel` to unify separate networks. This architectural separation leverages the physical [[Pressure_Stress_Decoupling]] between pressure and extra-stress:
-    - **Stream Function ($\psi$)**: Scalar output.
-    - **Pressure ($p$)**: Scalar output.
-    - **Stress ($\tau$)**: 3-output network for $\tau_{xx}, \tau_{xy}, \tau_{yy}$.
-- **Physical Loss**:
-    - **Momentum**: Couples velocity, pressure, and the divergence of the extra stress tensor.
-    - **Oldroyd-B**: Implements the upper-convected constitutive equation.
-- **Staged Training (Decoupling)**: Implements a 2-stage decoupled training strategy (Phase 1: Kinematics & Rheology $\to$ Phase 2: Hydrodynamics & Pressure) to stabilize convergence. Note that Phase 3 (fully coupled joint optimization) is formally deprecated due to numerical destabilization of stress fields. See [[Staged_Training_Procedure]] for details.
-- **Precision Switching**: Transitions from Adam (exploration) to L-BFGS (refinement) while switching from `float32` to `float64`. See [[Staged_Precision_Strategy]].
+---
 
-## Recent Updates: Semi-Inverse Strategy (Goal 1)
-To fully align with the original ViscoelasticNet methodology, a `semi_inverse` mode (Goal 1) has been implemented:
-- **Supervision on Velocity**: The internal data loss is computed strictly as $MSE(u_{pred}, u_{obs}) + MSE(v_{pred}, v_{obs})$, driving the stream function $\psi$ purely via its derivatives. No internal stress data from CFD is ever fed to the PINN.
-- **Variance Scaling**: All loss components (PDE, BC, Data) are normalized by the variance of the reference velocity field ($max(\sigma^2_u, 1e-8)$) to balance gradients.
-- **Full-Grid Deterministic Collocation**: Rather than sparse, stochastic mini-batching, the solver evaluates the loss deterministically over the entire dense FEM/CFD spatial mesh (12k, 29k, 52k, 125k nodes) using sequential autograd chunking to cap peak VRAM.
-- **Adam & Cosine Annealing**: Powered by synchronized Cosine Annealing ($2.5 \times 10^{-3} \to 2.5 \times 10^{-6}$) and differentiated Adam epsilon ($\epsilon_{net} = 10^{-8}, \epsilon_{phys} = 10^{-15}$).
+## 1. Multi-Head Neural Architecture (`CombinedModel` in `final_roll/src/train.py`)
+To prevent destructive gradient interference between velocity, pressure, and stress fields, `CombinedModel` uses **three independent constant-width FCN heads** (`HIDDEN_LAYERS = [128] * 8`, `nn.SiLU`, Xavier initialization, [[FCN]]):
+1. **`model_psi` ($2 \to 1$)**: Predicts scalar stream function $\psi(x, y)$ over normalized coordinates $(x, y) \in [0, 1]^2$, guaranteeing exact incompressibility ($\nabla \cdot \mathbf{u} \equiv 0$):
+   $$u^* = \frac{\partial \psi^*}{\partial y^*}, \qquad v^* = -\frac{\partial \psi^*}{\partial x^*}$$
+   *(incorporating the double length-scale factor $H_{\text{coord}}/H_{\text{ref}}$).*
+2. **`model_p` ($2 \to 1$)**: Zero-initialized final layer (`initialize_last_layer_zero()`) with **algebraic hard anchoring** (`hard_anchor=True`, [[Pressure_Point_Anchoring]]):
+   $$p^*(\mathbf{x}) = p_{\text{scale}} \left( p_{\text{raw}}(\mathbf{x}) - p_{\text{raw}}(\mathbf{x}_0) \right) + p_{\text{ref}}^*$$
+3. **`model_tau` ($2 \to 3$)**: Zero-initialized final layer predicting $(\tau_{xx}^*, \tau_{xy}^*, \tau_{yy}^*)$ scaled by per-component vector buffer `tau_scale_vec = [s_xx, s_xy, s_yy]` (shape `(1, 3)`).
 
-## Comparison: Original ViscoelasticNet vs. Current Repository Implementation
+---
 
-While the repository's `CombinedModel` and staged training orchestration are heavily inspired by Thakur et al.'s ViscoelasticNet, there are two key evolutionary aspects in how pressure, kinematics, and geometry are handled:
+## 2. Unified Constitutive Formulation (`final_roll/src/physics.py`)
+*(Convention: `*` ALWAYS denotes dimensionless quantities; $(\nabla\mathbf{u})_{ij} = \partial u_i/\partial x_j$.)*
 
-### 1. Optimization Strategy: Decoupled 2-Stage Pipeline
-- **Original ViscoelasticNet (Thakur et al.)**: Employs a strictly sequential decoupled approach. The velocity ($\phi$) and stress ($\theta$) networks are first trained using dense velocity data and constitutive equations. Once trained, both velocity and stress networks are completely frozen. The pressure network ($\kappa$) is then trained in complete isolation to satisfy the Navier-Stokes momentum equation, acting purely as a Poisson solver over a fixed velocity/stress field.
-- **Current Repository (`final_roll`)**: Implements a robust **Decoupled 2-Phase Staged Training**:
-  - *Phase 1 (Kinematics & Rheology)*: Freezes pressure (`model_p`) and deactivates momentum ($w_{mom}=0$). Trains stream function (`model_psi`) and extra-stress (`model_tau`) with Adam FP32 followed by L-BFGS FP64 to discover $\lambda, \mu_p$, and non-linear parameters $\alpha, \varepsilon$.
-  - *Phase 2 (Hydrodynamics & Pressure)*: Freezes **only `model_tau`** (extra-stress), precomputes its divergence $\nabla \cdot \boldsymbol{\tau}$ as a static tensor to eliminate autograd graph overhead, and trains `model_p` with active momentum ($w_{mom}=1.0$). **Crucially, `model_psi` is NEVER frozen in Phase 2**: it remains mobile with a controlled micro-learning rate ($LR_\psi \approx 10^{-4}$) and [[Soft_Anti_Drift]] regularization to compensate for the irrotational velocity error, overcoming the [[Pressure_Stress_Decoupling#The Helmholtz-Hodge Pressure Inference Limit|Helmholtz-Hodge limit]] and recovering the true pressure gradient $\nabla p$.
-  - *Deprecation of Phase 3*: A fully coupled Phase 3 (unfreezing all networks simultaneously) was tested but found to be destructive: backpropagating momentum residuals into $\boldsymbol{\tau}$ corrupts the learned relaxation time $\lambda$ and induces stress artifacts.
+In `Physics.compute_residuals()`, the unified dimensionless constitutive law is:
+$$f_{\text{PTT}}^*(\boldsymbol{\tau}^*) \boldsymbol{\tau}^* + Wi \overset{\triangledown}{\boldsymbol{\tau}^*} + \frac{\alpha Wi}{\mu_p^*} (\boldsymbol{\tau}^* \cdot \boldsymbol{\tau}^*) - 2 \mu_p^* \mathbf{D}^* = \mathbf{0}$$
+where $Wi = \lambda \frac{U_{\text{ref}}}{H_{\text{ref}}}$, $\mu_p^* = \frac{\mu_p}{\eta_0}$ (`ETA_0 = 2.0` fixed buffer in inverse mode), and:
+- **Oldroyd-B**: $\alpha = 0, \varepsilon = 0$
+- **Giesekus**: $\alpha \in [0, 0.5]$
+- **Linear PTT (`--ptt-form linear`, default)**: $f_{\text{PTT}}^* = 1 + \frac{\varepsilon Wi}{\mu_p^*} \operatorname{tr}(\boldsymbol{\tau}^*)$
+- **Exponential PTT (`--ptt-form exp`)**: $f_{\text{PTT}}^* = \exp\!\left(\operatorname{clamp}\!\left(\frac{\varepsilon Wi}{\mu_p^*} \operatorname{tr}(\boldsymbol{\tau}^*), \max=50.0\right)\right)$
 
-### 2. Boundary Conditions & Geometry: Channel Flow vs. Four-Roll Mill
-- **Poiseuille Channel Flow (Historical Benchmark)**: In open channel flow, identifying solvent viscosity $\mu_s$ requires prescribing the total pressure drop ($\Delta P$) across inlet and outlet to break the scale degeneracy (see [[Analisi geometria in tubo semplice]]).
-- **Four-Roll Mill (Current Geometry)**: In the closed 4-roll mill domain, pressure is anchored at a single spatial point ($p(x_0, y_0) = 0$), wall no-slip BCs are enforced on external boundaries, rotating roll velocities are enforced on cylinder surfaces, and extra-stress BCs on roll surfaces provide the necessary scale anchor for $\tau$.
+Each scalar constitutive residual (`f_txx, f_txy, f_tyy`) is normalized by its corresponding component scale `[s_xx, s_xy, s_yy]` (`Proposta [C]`, [[Viscoelastic_Residual_Scaling]]).
 
-## References
+---
+
+## 3. Parameterization & Inverse Discovery (`final_roll/src/physics.py`)
+- **Linear parameters ($\lambda, \mu_p, \mu_s$)**: Optimized in log-space (`guess * exp(_raw)` with `GUESS_FACTOR = 0.80` of ground truth). In optional Phase 2 (`USE_MU_TOT_PARAM=True`), `enable_phase2_mu_tot()` optimizes `_raw_mu_s_phase2` in log-space and derives $\mu_{\text{tot}} = \mu_p^{\text{frozen}} + \mu_s$.
+- **Nonlinear parameters ($\alpha, \varepsilon$)**: Initialized at blind **`0.25`** with bounded parameterizations:
+  $$\alpha = 0.5 \cdot \sigma(\text{raw\_alpha}) \in [0, 0.5], \qquad \varepsilon = \operatorname{softplus}(\text{raw\_eps}) \ge 0$$
+  *(Note: the experimental `--eps-param exp` ablation flag was later removed, keeping `softplus` as the single parameterization.)*
+
+---
+
+## 4. Loss Balancing, Staged Training & Tracking (`final_roll/`)
+- **Training Orchestration**: Decoupled two-phase [[Staged_Training_Procedure]] (Phase 1 active by default: `40k Adam + 10k L-BFGS`, or `20k+5k` TL; Phase 2 optional/OFF by default `0+0`; coupled Phase 3 deprecated). Direct forward mode uses `train_direct_kaggle.py`.
+- **Loss Normalization**: Data and BC terms use per-variable variance-normalized `weighted_mse` (`VARIANCE_EPS = 1e-4`, `utils.py`); PDE residuals use `scale_mom = 1.0` and per-component `tau_scale_vec`. Roll stress BCs use `(2/3) * W_ROLL_STRESS`.
+- **Tracking**: `SimpleHistory` (7-subplot `plot_params()`, `plot_losses()`, `plot_l2_errors()`), TensorBoard (`tb_logs/`), `metrics_summary.json`, and `sync_inverse_runs.py` $\to$ `inverse_runs.{csv,md}`.
+
+> [!NOTE] Legacy Prototypes (`Prep-tests/`)
+> Early Poiseuille/1D prototypes used `ViscoelasticCombinedModel`, `Goal 1 semi_inverse`, `dynamic_weighting`, `history_tracker.py` (5-subplot parameter plots + EMA), and `results.csv`. All of those have been superseded by `final_roll/`.
+
+## References & Back-links
 - [[Thakur_et_al_ViscoelasticNet]]
-- [[Oldroyd_B_Model]]
-- [[Viscoelasticity]]
-- [[Dynamic_Weighting]]
-- [[Staged_Precision_Strategy]]
+- [[Viscoelastic_Training]]
+- [[Viscoelastic_Fluids]]
 - [[Pressure_Stress_Decoupling]]
+- [[Staged_Training_Procedure]]
+- [[Viscoelastic_Parameter_Identifiability]]
+- [[High_Weissenberg_Number_Problem]]
+- [[Upper_Convected_Time_Derivative]]
