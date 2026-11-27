@@ -262,3 +262,8 @@ Latex/.aux/
 *.fls
 *.fdb_latexmk
 *.synctex.gz
+
+# TensorBoard & legacy output_4rollmill
+events.out.tfevents.*
+tb_logs/
+final_roll/output_4rollmill/
