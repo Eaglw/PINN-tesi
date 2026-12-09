@@ -19,6 +19,9 @@ This project focuses on the research and application of Physics-Informed Neural 
     - `inverse_runs.csv` / `inverse_runs.md`: Centralized run benchmark database.
 - **`PINN-wiki/`**: Project Obsidian vault and documentation.
 - **`OLD/`**: Archival directory containing legacy components (e.g., `Latex/` thesis chapters, presentations, `Prep-tests/`, `Channel/`, `active_learning/`).
+- **`scripts/`**: Versioned utility runners for cloud GPU execution:
+    - `run_colab.py`: Headless Google Colab GPU runner (`google-colab-cli`), bundles code + dataset + `.mphtxt`, tracks CCU usage, downloads `output/`, and guarantees session termination.
+    - `run_kaggle.py`: Headless Kaggle GPU runner (`kaggle` CLI), pushes private GPU kernels, polls status, and downloads logs + `output/`.
 - **`scratch/`**: Workspace folder dedicated to quick tests, exploratory scripts, and temporary experiments. Definitive and production code should not reside here.
 
 ## Setup & Installation
@@ -83,8 +86,22 @@ To ensure optimization stability, training is split into distinct decoupled stag
 3. **PC Maurizio all'Università (Windows / GPU CUDA)**:
    - Postazione remota/universitaria dedicata per esperimenti, benchmark e test paralleli.
    - Script di riferimento: `train_4roll_main_mauri.py`.
-4. **Cloud / Google Colab / Kaggle (Opzionale)**:
-   - Ambiente ausiliario per test leggeri o verifiche rapide su GPU cloud.
+4. **Cloud / Google Colab / Kaggle (Headless CLI da VM Cloud)**:
+   - **Dipendenze automatiche**: `.agents/environment.json` installa automaticamente PyTorch (CPU), `requirements.txt`, `kaggle` CLI e `google-colab-cli` (con `keyrings.alt` per persistenza OAuth in ambiente headless).
+   - **Autenticazione (da ripetere in nuove VM cloud; MAI committare credenziali nel repo)**:
+     - **Google Colab (`colab-cli`)**: lanciare `colab usage` (con `PATH="$HOME/.local/bin:$PATH"`), aprire il link OAuth2 nel browser e incollare il codice di autorizzazione. Il token resta salvato nel keyring locale della VM. Verificare sempre a fine lavoro `colab sessions` e `colab usage` (`Active assignments: 0`); in emergenza `colab stop --all`.
+     - **Kaggle (`kaggle` CLI)**: salvare il token `KAGGLE_API_TOKEN` (da Kaggle → *Settings → API*) in `~/.kaggle/access_token` (`chmod 600`) ed esportarlo in `~/.bashrc` (`export KAGGLE_API_TOKEN="$(cat ~/.kaggle/access_token 2>/dev/null)"`).
+   - **Esecuzione tramite runner versionati (`scripts/`)**:
+     - **Colab**: `python3 scripts/run_colab.py --gpu T4 --mesh 12k --adam1 1000 --lbfgs1 100` (usa `--timeout 43200` di default per evitare il bug del timeout a 30 s di `jupyter-kernel-client`, include automaticamente CSV + geometria `.mphtxt`, scarica `output/` in `output/remote_runs/` e chiude sempre la sessione in `finally` anche su `SIGTERM`/errori).
+     - **Kaggle**: `python3 scripts/run_kaggle.py --no-wait --mesh 12k --adam1 5000 --lbfgs1 500` (embedda il codice locale ~45 KB, scarica CSV + `.mphtxt` da GitHub raw, auto-shutdown garantito fino a 12h; stato e download con `kaggle kernels status <user>/<slug>` e `kaggle kernels output <user>/<slug> -p <dir>`).
+   - **Scelta GPU ottimale (da benchmark reali su mesh `12k`)**:
+     - **Colab `T4` (`1.32 CCU/hr`, ~151 h su 200 CCU, avvio ~4 s)**: miglior rapporto prestazioni/CCU sia per Adam FP32 che per L-BFGS FP64; scelta di default per test rapidi e prototipazione.
+     - **Colab `L4` (`2.73 CCU/hr`, 23 GB VRAM)**: ~1.55× più veloce di T4 ma ~31% più cara in CCU (non conviene lo split `T4 Adam + L4 L-BFGS`); usarla solo per mesh grandi (`52k`–`125k`) dove servono >15 GB VRAM.
+     - **Colab `A100`** (disponibilità variabile): conveniente solo per L-BFGS FP64 molto lunghi o mesh `125k` grazie alle unità FP64 native.
+     - **Kaggle (`2× Tesla T4`, 0 CCU, 30 h/sett)**: stessa velocità di Colab T4 ma con coda variabile; ideale per run batch lunghe asincrone (`--no-wait`).
+   - **Salvataggio selettivo su Git per post-processing altrove**:
+     - `.gitignore` ignora `*.pth`, `*.png` e `output/*` eccetto `output/checkpoints/**/*.pth`, `output/inverse_runs.{csv,md}`, `PINN-wiki/Runs/**/*.png` e `Latex/media/**/*.png`.
+     - Per portare una run sugli altri PC basta promuovere il solo `checkpoint_lbfgs_phase1.pth` (~2.7 MB) in `output/checkpoints/{oldroyd|giesekus|ptt}/` (con nomenclatura `L-P-S-A-E_M`), copiare `metrics_summary.json` e aggiornare il database con `python3 sync_inverse_runs.py`. Sugli altri PC `postprocess_run.py` rigenera tutti i grafici a partire dal solo `.pth`.
 
 ## Note aggiunte
 - Prima di implementare o modificare effettivamente qualsiasi codice (escluse le letture, analisi del repo o prove innocue), spiegami sempre cosa stai cercando di fare. 
