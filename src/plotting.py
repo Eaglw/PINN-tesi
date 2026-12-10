@@ -62,7 +62,7 @@ class SimpleHistory:
         plt.close(fig)
 
     def plot_params(self, save_path: str, cfg: Optional[Config] = None) -> None:
-        cfg = cfg or Config.from_builtins()
+        cfg = cfg or Config()
         param_keys = [
             ("param_beta", cfg.beta_true, r"$\beta = \frac{\eta_s}{\eta_s + \eta_p}$"),
             ("param_mu_tot", cfg.mu_tot_true, r"$\eta_{tot} = \eta_s + \eta_p$ [Pa·s]"),

@@ -51,7 +51,7 @@ def resolve_target_dataset(train_args: list[str], explicit_dataset: str | None) 
     mesh_tag = "12k"
     ptt_form = "linear"
 
-    from src.utils import build_dataset_tag, parse_dataset_metadata, resolve_dataset_path
+    from src.data import build_dataset_tag, parse_dataset_metadata, resolve_dataset_path
 
     i = 0
     while i < len(train_args):
@@ -103,25 +103,12 @@ def resolve_target_dataset(train_args: list[str], explicit_dataset: str | None) 
         else:
             i += 1
 
-    import builtins
-    builtins.PTT_FORM = ptt_form
     param_tag = build_dataset_tag(lam_true, mu_p_true, mu_s_true, alpha_true, eps_true, mesh_tag)
-    resolved = Path(resolve_dataset_path(REPO_ROOT / "Datasets" / "4roll" / "Datasets", param_tag))
-
-    # Resolve matching COMSOL geometry mesh (.mphtxt)
-    geom_candidates = [
-        REPO_ROOT / "Datasets" / "4roll" / "Geom" / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-        REPO_ROOT / "Datasets" / "4roll" / "Datasets" / "Geom" / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-        REPO_ROOT / "Datasets" / "4roll" / "Geom" / "4_roll_mill_geom_125k.mphtxt",
-    ]
-    geom_path = next((p for p in geom_candidates if p.exists()), None)
-    if geom_path is None:
-        raise FileNotFoundError(f"Matching .mphtxt geometry file not found for mesh_tag={mesh_tag}")
-    return resolved, geom_path
+    return Path(resolve_dataset_path(REPO_ROOT / "Datasets" / "4roll" / "Datasets", param_tag))
 
 
-def build_bundle(tar_path: Path, script_name: str, dataset_path: Path, geom_path: Path) -> None:
-    """Create a minimal tar.gz containing code + target dataset + matching .mphtxt geometry."""
+def build_bundle(tar_path: Path, script_name: str, dataset_path: Path) -> None:
+    """Create a minimal tar.gz containing code + target dataset CSV."""
     with tarfile.open(tar_path, "w:gz") as tar:
         for rel in [script_name, "sync_inverse_runs.py"]:
             src = REPO_ROOT / rel
@@ -131,7 +118,6 @@ def build_bundle(tar_path: Path, script_name: str, dataset_path: Path, geom_path
         for py_file in sorted(src_dir.glob("*.py")):
             tar.add(py_file, arcname=f"src/{py_file.name}")
         tar.add(dataset_path, arcname=str(dataset_path.relative_to(REPO_ROOT)))
-        tar.add(geom_path, arcname=str(geom_path.relative_to(REPO_ROOT)))
 
 
 def run_cmd(cmd: list[str], capture: bool = False, check: bool = True) -> subprocess.CompletedProcess:
@@ -249,7 +235,7 @@ def main() -> int:
     if train_args and train_args[0] == "--":
         train_args = train_args[1:]
 
-    dataset_path, geom_path = resolve_target_dataset(train_args, args.dataset_file)
+    dataset_path = resolve_target_dataset(train_args, args.dataset_file)
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     session_name = f"pinn-{args.gpu.lower()}-{ts}"
     local_out_dir = Path(args.out_dir) / session_name
@@ -264,11 +250,11 @@ def main() -> int:
         tmp = Path(tmpdir)
         bundle_path = tmp / "pinn_bundle.tar.gz"
         driver_path = tmp / "remote_driver.py"
-        build_bundle(bundle_path, args.script, dataset_path, geom_path)
+        build_bundle(bundle_path, args.script, dataset_path)
         driver_path.write_text(make_remote_driver(args.script, train_args), encoding="utf-8")
 
         size_kb = bundle_path.stat().st_size / 1024.0
-        print(f"[colab-runner] Session: {session_name} | GPU: {args.gpu} | Bundle: {size_kb:.1f} KB ({dataset_path.name} + {geom_path.name})")
+        print(f"[colab-runner] Session: {session_name} | GPU: {args.gpu} | Bundle: {size_kb:.1f} KB ({dataset_path.name})")
 
         usage_before = get_colab_usage()
         print(f"[colab-runner] CCU before: balance={usage_before['balance']}, rate={usage_before['rate_per_hr']}/hr")

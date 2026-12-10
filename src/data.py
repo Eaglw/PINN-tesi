@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 import re
 from typing import Optional
@@ -8,6 +9,75 @@ import numpy as np
 import torch
 
 from src.config import Config
+
+# Analytical 4-Roll Mill geometry [m]
+ROLL_RADIUS = 0.005
+ROLL_CENTERS = {
+    "Roll1": (0.010, 0.010),
+    "Roll2": (-0.010, 0.010),
+    "Roll3": (-0.010, -0.010),
+    "Roll4": (0.010, -0.010),
+}
+BOUNDARY_TOL = 1e-6
+
+
+@dataclass
+class SpatialScaler:
+    """Domain-agnostic coordinate normalizer with exact chain-rule derivative factors."""
+
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+    offset_x: float
+    offset_y: float
+    scale_x: float
+    scale_y: float
+    center_coords: bool = False
+
+    @classmethod
+    def from_bounds(
+        cls, x_min: float, x_max: float, y_min: float, y_max: float, center_coords: bool = False
+    ) -> "SpatialScaler":
+        if center_coords:
+            ox = 0.5 * (x_min + x_max)
+            oy = 0.5 * (y_min + y_max)
+            sx = 0.5 * max(x_max - x_min, 1e-9)
+            sy = 0.5 * max(y_max - y_min, 1e-9)
+        else:
+            ox, oy = x_min, y_min
+            h_raw = max(y_max - y_min, 1e-9)
+            sx = sy = h_raw
+        return cls(
+            x_min=float(x_min),
+            x_max=float(x_max),
+            y_min=float(y_min),
+            y_max=float(y_max),
+            offset_x=float(ox),
+            offset_y=float(oy),
+            scale_x=float(sx),
+            scale_y=float(sy),
+            center_coords=center_coords,
+        )
+
+    def transform_np(self, x_raw: np.ndarray, y_raw: np.ndarray) -> np.ndarray:
+        x_hat = (x_raw - self.offset_x) / self.scale_x
+        y_hat = (y_raw - self.offset_y) / self.scale_y
+        return np.column_stack([x_hat, y_hat])
+
+    def grad_scale(self, H_ref: float) -> list[float]:
+        return [H_ref / self.scale_x, H_ref / self.scale_y]
+
+    def to_dict(self) -> dict:
+        return {
+            "center_coords": self.center_coords,
+            "x_min": self.x_min,
+            "x_max": self.x_max,
+            "y_min": self.y_min,
+            "y_max": self.y_max,
+            "offset": [self.offset_x, self.offset_y],
+            "scale": [self.scale_x, self.scale_y],
+        }
 
 
 def assert_fp64_integrity(model, physics, data=None) -> None:
@@ -138,27 +208,79 @@ def resolve_dataset_path(directory, param_tag: str) -> Path:
     )
 
 
-def _knn_query(ref_pts_np: np.ndarray, query_pts_np: np.ndarray, k: int = 1) -> tuple[np.ndarray, np.ndarray]:
-    """Nearest-neighbor lookup via scipy cKDTree with chunked PyTorch fallback."""
-    try:
-        from scipy.spatial import cKDTree
+def _sample_interior_points(
+    x_raw: np.ndarray,
+    y_raw: np.ndarray,
+    boundary_groups: dict,
+    cfg: Config,
+) -> tuple[Optional[np.ndarray], Optional[dict]]:
+    """Sample interior points with optional ROI box split (e.g. 85% inside, 15% outside)."""
+    if cfg.roi_box is None and cfg.n_interior_samples is None:
+        return None, None
 
-        return cKDTree(ref_pts_np).query(query_pts_np, k=k)
-    except ImportError:
-        ref_t = torch.from_numpy(np.asarray(ref_pts_np, dtype=np.float64))
-        qry_t = torch.from_numpy(np.asarray(query_pts_np, dtype=np.float64))
-        dists_chunks, idx_chunks = [], []
-        chunk = 1024
-        for i in range(0, qry_t.shape[0], chunk):
-            dmat = torch.cdist(qry_t[i : i + chunk], ref_t)
-            vals, inds = torch.topk(dmat, k=k, dim=1, largest=False)
-            dists_chunks.append(vals)
-            idx_chunks.append(inds)
-        dists = torch.cat(dists_chunks, dim=0).numpy()
-        inds = torch.cat(idx_chunks, dim=0).numpy()
-        if k == 1:
-            return dists[:, 0], inds[:, 0]
-        return dists, inds
+    n_total_mesh = len(x_raw)
+    is_boundary = np.zeros(n_total_mesh, dtype=bool)
+    for name, gd in boundary_groups.items():
+        if name != "PressurePoint":
+            is_boundary[gd["indices"].cpu().numpy()] = True
+
+    rng = np.random.default_rng(cfg.seed)
+    interior_mask = ~is_boundary
+
+    if cfg.roi_box is None:
+        idx_int = np.flatnonzero(interior_mask)
+        n_pick = min(len(idx_int), int(cfg.n_interior_samples))
+        chosen = np.sort(rng.choice(idx_int, size=n_pick, replace=False))
+        info = {
+            "roi_box": None,
+            "roi_fraction": None,
+            "n_in": n_pick,
+            "n_out": 0,
+            "n_total": n_pick,
+            "n_boundary": int(is_boundary.sum()),
+        }
+        return chosen, info
+
+    rx0, rx1, ry0, ry1 = cfg.roi_box
+    frac = float(cfg.roi_fraction)
+    if not (0.0 < frac < 1.0):
+        raise ValueError(f"roi_fraction deve essere in (0, 1), ricevuto: {frac}")
+
+    in_mask = interior_mask & (x_raw >= rx0) & (x_raw <= rx1) & (y_raw >= ry0) & (y_raw <= ry1)
+    out_mask = interior_mask & (~in_mask)
+    idx_in = np.flatnonzero(in_mask)
+    idx_out = np.flatnonzero(out_mask)
+
+    if len(idx_in) == 0 or len(idx_out) == 0:
+        raise ValueError(
+            f"ROI box {cfg.roi_box} non valida: punti interni={len(idx_in)}, esterni={len(idx_out)}"
+        )
+
+    if cfg.n_interior_samples is not None:
+        n_target = int(cfg.n_interior_samples)
+        n_in = min(len(idx_in), int(round(n_target * frac)))
+        n_out = min(len(idx_out), n_target - n_in)
+    else:
+        max_total = min(int(len(idx_in) / frac), int(len(idx_out) / (1.0 - frac)))
+        n_in = min(len(idx_in), int(round(max_total * frac)))
+        n_out = min(len(idx_out), max_total - n_in)
+
+    chosen_in = rng.choice(idx_in, size=n_in, replace=False)
+    chosen_out = rng.choice(idx_out, size=n_out, replace=False)
+    chosen = np.sort(np.concatenate([chosen_in, chosen_out]))
+    info = {
+        "roi_box": [rx0, rx1, ry0, ry1],
+        "roi_fraction": frac,
+        "n_in": int(n_in),
+        "n_out": int(n_out),
+        "n_total": int(len(chosen)),
+        "n_boundary": int(is_boundary.sum()),
+    }
+    print(
+        f"  [ROI Sampling] Box={info['roi_box']} | Interno: {n_in} ({100.0 * n_in / len(chosen):.1f}%) | "
+        f"Esterno: {n_out} ({100.0 * n_out / len(chosen):.1f}%) | Totale interni: {len(chosen)} (+ {info['n_boundary']} boundary)"
+    )
+    return chosen, info
 
 
 def load_data(
@@ -169,7 +291,7 @@ def load_data(
     device: Optional[torch.device] = None,
 ) -> dict:
     """Load COMSOL CSV, nondimensionalize, extract boundary groups, and build tensors."""
-    cfg = cfg or Config.from_builtins()
+    cfg = cfg or Config()
     target_path = Path(filepath) if filepath is not None else cfg.dataset_path
     if target_path is None:
         raise ValueError("DATASET_PATH non specificato! Fornire un percorso valido al dataset (.csv).")
@@ -190,22 +312,16 @@ def load_data(
     p_raw = data_np[:, 4]
     txx_raw, txy_raw, tyy_raw = data_np[:, 5], data_np[:, 6], data_np[:, 7]
 
-    y_min, y_max = y_raw.min(), y_raw.max()
-    x_min, _ = x_raw.min(), x_raw.max()
-    H_coord_raw = max(y_max - y_min, 1e-9)
+    y_min, y_max = float(y_raw.min()), float(y_raw.max())
+    x_min, x_max = float(x_raw.min()), float(x_raw.max())
     H = 0.005  # Raggio dei rulli come lunghezza caratteristica [m]
     U_ref = max(float(np.max(np.sqrt(u_raw**2 + v_raw**2))), 1e-9)
     p_ref = eta_0_val * U_ref / H
     tau_ref = eta_0_val * U_ref / H
 
-    if cfg.center_coords:
-        x_nd = 2.0 * (x_raw - x_min) / H_coord_raw - 1.0
-        y_nd = 2.0 * (y_raw - y_min) / H_coord_raw - 1.0
-        H_coord = H_coord_raw / 2.0
-    else:
-        x_nd = (x_raw - x_min) / H_coord_raw
-        y_nd = (y_raw - y_min) / H_coord_raw
-        H_coord = H_coord_raw
+    scaler = SpatialScaler.from_bounds(x_min, x_max, y_min, y_max, center_coords=cfg.center_coords)
+    H_coord = scaler.scale_y
+    coords_np = scaler.transform_np(x_raw, y_raw)
 
     fields_nd = {
         "u": u_raw / U_ref,
@@ -216,7 +332,7 @@ def load_data(
         "tau_yy": tyy_raw / tau_ref,
     }
 
-    coords = torch.tensor(np.column_stack([x_nd, y_nd]), dtype=pt_dtype, device=target_device)
+    coords = torch.tensor(coords_np, dtype=pt_dtype, device=target_device)
     tensors = {
         name: torch.tensor(arr, dtype=pt_dtype, device=target_device).reshape(-1, 1)
         for name, arr in fields_nd.items()
@@ -248,13 +364,22 @@ def load_data(
 
     boundary_groups = _extract_boundary_groups(
         coords=coords,
-        H_coord_raw=H_coord_raw,
+        x_raw=x_raw,
+        y_raw=y_raw,
         fields=tensors,
         pt_dtype=pt_dtype,
         device=target_device,
-        dataset_path=target_path,
-        center_coords=cfg.center_coords,
     )
+
+    uv_data = torch.cat([tensors["u"], tensors["v"]], dim=1)
+    sample_idx, sampling_info = _sample_interior_points(x_raw, y_raw, boundary_groups, cfg)
+    if sample_idx is not None:
+        idx_t = torch.tensor(sample_idx, dtype=torch.long, device=target_device)
+        train_coords = coords[idx_t]
+        train_uv_data = uv_data[idx_t]
+    else:
+        train_coords = coords
+        train_uv_data = uv_data
 
     x_anchor = None
     p_ref_anchor = None
@@ -268,14 +393,18 @@ def load_data(
 
     return {
         "coords": coords,
+        "train_coords": train_coords,
+        "train_uv_data": train_uv_data,
+        "sampling_info": sampling_info,
         **tensors,
-        "uv_data": torch.cat([tensors["u"], tensors["v"]], dim=1),
+        "uv_data": uv_data,
         "tau_data": torch.cat([tensors["tau_xx"], tensors["tau_xy"], tensors["tau_yy"]], dim=1),
         "var_weights": var_weights,
         "boundary_groups": boundary_groups,
         "U_ref": U_ref,
         "H": H,
         "H_coord": H_coord,
+        "spatial_scaler": scaler,
         "eta_0": eta_0_val,
         "p_ref": p_ref_anchor if p_ref_anchor is not None else torch.zeros((1, 1), dtype=pt_dtype, device=target_device),
         "p_ref_dim": p_ref,
@@ -287,182 +416,60 @@ def load_data(
     }
 
 
-def _resolve_mphtxt_path(ds_path: Path) -> str:
-    """Find matching COMSOL .mphtxt geometry file for the dataset."""
-    try:
-        mesh_tag = parse_dataset_metadata(ds_path).get("mesh_tag")
-    except Exception:
-        mesh_tag = None
-
-    candidates = []
-    if mesh_tag:
-        candidates.extend([
-            ds_path.parent / "Geom" / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-            ds_path.parent.parent / "Geom" / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-            ds_path.parent / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-        ])
-    candidates.extend([
-        ds_path.parent / "Geom" / "4_roll_mill_geom_125k.mphtxt",
-        ds_path.parent.parent / "Geom" / "4_roll_mill_geom_125k.mphtxt",
-        ds_path.parent / "4_roll_mill_geom.mphtxt",
-        ds_path.parent.parent / "4_roll_mill_geom.mphtxt",
-        ds_path.with_suffix(".mphtxt"),
-    ])
-
-    for cand in candidates:
-        if cand.is_file():
-            return str(cand)
-
-    raise FileNotFoundError(
-        f"\n[STRICT MESH ERROR] File mesh .mphtxt non trovato per {ds_path} (mesh_tag: {mesh_tag})\n"
-        f"  Percorsi verificati:\n" + "\n".join(f"    - {c}" for c in candidates)
-    )
-
-
 def _extract_boundary_groups(
     coords: torch.Tensor,
-    H_coord_raw: float,
+    x_raw: np.ndarray,
+    y_raw: np.ndarray,
     fields: dict[str, torch.Tensor],
     pt_dtype: torch.dtype = torch.float32,
     device: Optional[torch.device] = None,
-    dataset_path: Optional[Path] = None,
-    center_coords: bool = False,
+    tol: float = BOUNDARY_TOL,
 ) -> dict:
-    """Parse COMSOL .mphtxt mesh topology to extract boundary groups and outward normals."""
+    """Identify Walls, Roll1..4, and PressurePoint analytically from raw physical coordinates."""
     target_device = device if device is not None else coords.device
-    ds_path = Path(dataset_path) if dataset_path is not None else Path("Datasets/4roll/Datasets/4_roll_mill.csv")
-    mphtxt_path = _resolve_mphtxt_path(ds_path)
+    x_min, x_max = float(x_raw.min()), float(x_raw.max())
+    y_min, y_max = float(y_raw.min()), float(y_raw.max())
 
-    with open(mphtxt_path, "r", encoding="utf-8") as f:
-        lines = [line.strip() for line in f]
-
-    def find_section(keyword: str) -> int:
-        for i, line in enumerate(lines):
-            if keyword in line:
-                return i
-        return -1
-
-    def parse_elements(start_keyword: str):
-        start_idx = find_section(start_keyword)
-        if start_idx == -1:
-            return [], []
-        num_elems, elem_idx, entity_idx = 0, -1, -1
-        for i in range(start_idx, len(lines)):
-            if "# number of elements" in lines[i]:
-                num_elems = int(lines[i].split("#")[0].strip())
-            elif "# Elements" in lines[i]:
-                elem_idx = i + 1
-            elif "# Geometric entity indices" in lines[i]:
-                entity_idx = i + 1
-                break
-        elements = [[int(p) for p in lines[elem_idx + i].split()[:3]] for i in range(num_elems)] if elem_idx != -1 else []
-        entities = [int(lines[entity_idx + i].strip()) for i in range(num_elems)] if entity_idx != -1 else []
-        return elements, entities
-
-    v_start = find_section("# Mesh vertex coordinates") + 1
-    num_vertices = int(lines[find_section("# number of mesh vertices")].split("#")[0].strip())
-    vertices_raw = np.array([[float(x) for x in lines[v_start + i].split()] for i in range(num_vertices)])
-
-    edg_elements, edg_entity_indices = parse_elements("edg")
-    tri_elements, _ = parse_elements("tri")
-
-    selections = {}
-    for idx, line in enumerate(lines):
-        if "Selection # class" in line:
-            label = lines[idx + 2].split("#")[0].strip().split()[-1]
-            num_ent = int(lines[idx + 5].split("#")[0].strip())
-            ent_start = idx + 7
-            selections[label] = [int(lines[i]) for i in range(ent_start, ent_start + num_ent)]
-
-    if not selections:
-        selections = {
-            "Walls": [0, 1, 2, 3],
-            "Roll1": [14, 15, 18, 19],
-            "Roll2": [6, 7, 10, 11],
-            "Roll3": [4, 5, 8, 9],
-            "Roll4": [12, 13, 16, 17],
-        }
-
-    node_to_tri: dict[int, list[int]] = {}
-    for t_idx, tri in enumerate(tri_elements):
-        for nid in tri:
-            node_to_tri.setdefault(nid, []).append(t_idx)
-
-    edge_to_nodes: dict[int, set[int]] = {}
-    for edg, eid in zip(edg_elements, edg_entity_indices):
-        edge_to_nodes.setdefault(eid, set()).update(edg[:2])
-
-    coords_np = coords.detach().cpu().numpy()
-    x_min_mesh, y_min_mesh = vertices_raw[:, 0].min(), vertices_raw[:, 1].min()
-    vx_nd = (vertices_raw[:, 0] - x_min_mesh) / H_coord_raw
-    vy_nd = (vertices_raw[:, 1] - y_min_mesh) / H_coord_raw
-    if center_coords:
-        vx_nd = 2.0 * vx_nd - 1.0
-        vy_nd = 2.0 * vy_nd - 1.0
-    vertices_nd = np.column_stack([vx_nd, vy_nd])
-
-    dists_nearest, _ = _knn_query(coords_np, coords_np, k=2)
-    tol_match = max(float(np.median(dists_nearest[:, 1])) * 0.5, 1e-6)
+    masks = {
+        "Walls": (
+            (np.abs(x_raw - x_min) <= tol)
+            | (np.abs(x_raw - x_max) <= tol)
+            | (np.abs(y_raw - y_min) <= tol)
+            | (np.abs(y_raw - y_max) <= tol)
+        )
+    }
+    for rname, (cx, cy) in ROLL_CENTERS.items():
+        masks[rname] = np.abs(np.hypot(x_raw - cx, y_raw - cy) - ROLL_RADIUS) <= tol
 
     boundary_groups = {}
-    for label, entities in selections.items():
-        sel_nodes = sorted({nid for eid in entities if eid in edge_to_nodes for nid in edge_to_nodes[eid]})
-        if not sel_nodes:
+    for label, mask in masks.items():
+        global_idx = np.flatnonzero(mask)
+        if len(global_idx) == 0:
             continue
+        idx_t = torch.tensor(global_idx, dtype=torch.long, device=target_device)
+        boundary_groups[label] = {
+            "indices": idx_t,
+            "xy": coords[idx_t].to(device=target_device, dtype=pt_dtype),
+            "fields": {k: v[idx_t].to(device=target_device, dtype=pt_dtype) for k, v in fields.items()},
+        }
+        print(f"  Boundary '{label}': {len(global_idx)} nodi identificati (analitico)")
 
-        group_normals = np.zeros((num_vertices, 2))
-        eset = set(entities)
-        for edg, eid in zip(edg_elements, edg_entity_indices):
-            if eid not in eset:
-                continue
-            ga, gb = edg[0], edg[1]
-            common_tris = set(node_to_tri.get(ga, [])).intersection(node_to_tri.get(gb, []))
-            if not common_tris:
-                continue
-            tri = tri_elements[next(iter(common_tris))]
-            opp = [nid for nid in tri if nid not in (ga, gb)]
-            if not opp:
-                continue
-            pa, pb, po = vertices_raw[ga], vertices_raw[gb], vertices_raw[opp[0]]
-            tangent = pb - pa
-            length = np.linalg.norm(tangent)
-            if length > 0:
-                t_unit = tangent / length
-                n_cand = np.array([t_unit[1], -t_unit[0]])
-                if np.dot(n_cand, po - 0.5 * (pa + pb)) > 0:
-                    n_cand = -n_cand
-                group_normals[ga] += n_cand
-                group_normals[gb] += n_cand
-
-        sel_arr = np.asarray(sel_nodes, dtype=np.int64)
-        dists, cidxs = _knn_query(coords_np, vertices_nd[sel_arr], k=1)
-        valid_mask = dists < tol_match
-        if np.any(valid_mask):
-            valid_nids = sel_arr[valid_mask]
-            global_idx = cidxs[valid_mask].tolist()
-            raw_norms = group_normals[valid_nids]
-            mags = np.linalg.norm(raw_norms, axis=1, keepdims=True)
-            safe_norms = np.where(mags > 1e-9, raw_norms / np.maximum(mags, 1e-12), raw_norms)
-
-            boundary_groups[label] = {
-                "indices": torch.tensor(global_idx, dtype=torch.long, device=target_device),
-                "xy": coords[global_idx].to(device=target_device, dtype=pt_dtype),
-                "norm": torch.tensor(safe_norms, dtype=pt_dtype, device=target_device),
-                "fields": {k: v[global_idx].to(device=target_device, dtype=pt_dtype) for k, v in fields.items()},
-            }
-            print(f"  Boundary '{label}': {len(global_idx)} nodi identificati")
-
-    if not any("pressure" in k.lower() for k in boundary_groups):
-        print("\n  [WARNING] Nessun gruppo 'PressurePoint' trovato nei boundary groups.")
-        if boundary_groups:
-            first_name = next(iter(boundary_groups))
-            fg = boundary_groups[first_name]
-            boundary_groups["PressurePoint"] = {
-                "indices": fg["indices"][0:1],
-                "xy": fg["xy"][0:1],
-                "norm": fg["norm"][0:1],
-                "fields": {k: v[0:1] for k, v in fg["fields"].items()},
-            }
-            print(f"  [INFO] Creato 'PressurePoint' automatico usando 1 nodo da '{first_name}'.")
+    if boundary_groups:
+        first_name = next(iter(boundary_groups))
+        fg = boundary_groups[first_name]
+        boundary_groups["PressurePoint"] = {
+            "indices": fg["indices"][0:1],
+            "xy": fg["xy"][0:1],
+            "fields": {k: v[0:1] for k, v in fg["fields"].items()},
+        }
+        print(f"  [INFO] Creato 'PressurePoint' automatico usando 1 nodo da '{first_name}'.")
+    else:
+        idx0 = torch.tensor([0], dtype=torch.long, device=target_device)
+        boundary_groups["PressurePoint"] = {
+            "indices": idx0,
+            "xy": coords[idx0].to(device=target_device, dtype=pt_dtype),
+            "fields": {k: v[idx0].to(device=target_device, dtype=pt_dtype) for k, v in fields.items()},
+        }
+        print("  [INFO] Creato 'PressurePoint' automatico sul nodo 0.")
 
     return boundary_groups

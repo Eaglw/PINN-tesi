@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import builtins
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -115,6 +114,11 @@ class Config:
     lbfgs_step_iters: int = 1
     blind_scaling: bool = False
 
+    # Interior ROI sampling (default: box spanning the 4 roller centers, 85% inside / 15% outside)
+    roi_box: Optional[tuple[float, float, float, float]] = (-0.010, 0.010, -0.010, 0.010)
+    roi_fraction: float = 0.85
+    n_interior_samples: Optional[int] = None
+
     @property
     def device(self) -> torch.device:
         return resolve_device(self.device_spec)
@@ -159,67 +163,6 @@ class Config:
         return (
             f"L{self.lam_true:g}-P{self.mu_p_true:g}-S{self.mu_s_true:g}"
             f"-A{self.alpha_true:g}-E{self.eps_true:g}_M{self.mesh_tag}"
-        )
-
-    @classmethod
-    def from_builtins(cls) -> Config:
-        """Build a Config from legacy builtins globals (for backward compatibility)."""
-        b = builtins.__dict__
-        dev = b.get("DEVICE")
-        dev_spec = str(dev) if dev is not None else "auto"
-        ds = b.get("DATASET_PATH")
-        return cls(
-            device_spec=dev_spec,
-            seed=b.get("SEED", 123),
-            debug_mode=b.get("DEBUG_MODE", False),
-            inverse_problem=b.get("INVERSE_PROBLEM", True),
-            staged_training=b.get("STAGED_TRAINING", True),
-            lam_true=b.get("LAM_TRUE", 0.7),
-            mu_p_true=b.get("MU_P_TRUE", 0.5),
-            mu_s_true=b.get("MU_S_TRUE", 0.5),
-            alpha_true=b.get("ALPHA_TRUE", 0.35),
-            eps_true=b.get("EPS_TRUE", 0.0),
-            rho=b.get("RHO", 1000.0),
-            eta_0=b.get("ETA_0", b.get("ETA_0_INIT", 1.0)),
-            ptt_form=str(b.get("PTT_FORM", "linear")).lower(),
-            mesh_tag=b.get("MESH_TAG", "12k"),
-            dataset_path=Path(ds) if ds is not None else None,
-            guess_factor=b.get("GUESS_FACTOR", b.get("GUESS_MULTIPLIER", 0.80)),
-            guess_alpha=b.get("GUESS_ALPHA", 0.25),
-            guess_eps=b.get("GUESS_EPS", 0.25),
-            guess_lam_override=b.get("GUESS_LAM"),
-            guess_mu_p_override=b.get("GUESS_MU_P"),
-            guess_mu_s_override=b.get("GUESS_MU_S"),
-            train_alpha=b.get("TRAIN_ALPHA", True),
-            train_eps=b.get("TRAIN_EPS", True),
-            use_mu_tot_param=b.get("USE_MU_TOT_PARAM", True),
-            hidden_layers=list(b.get("HIDDEN_LAYERS", [128] * 8)),
-            activation=b.get("ACTIVATION", nn.SiLU),
-            adam_epochs_phase1=b.get("ADAM_EPOCHS_PHASE1", 40000),
-            use_lbfgs_phase1=b.get("USE_LBFGS_PHASE1", True),
-            lbfgs_iters_phase1=b.get("LBFGS_MAX_ITERS_PHASE1", 10000),
-            adam_epochs_phase2=b.get("ADAM_EPOCHS_PHASE2", 0),
-            use_lbfgs_phase2=b.get("USE_LBFGS_PHASE2", False),
-            lbfgs_iters_phase2=b.get("LBFGS_MAX_ITERS_PHASE2", 0),
-            warmup_unlock_epoch=b.get("WARMUP_UNLOCK_EPOCH", 0),
-            warmup_phase2_epochs=b.get("WARMUP_PHASE2_EPOCHS", 5000),
-            base_lr=b.get("BASE_LR", 2.5e-3),
-            eta_min=b.get("ETA_MIN", 2.5e-6),
-            adam_eps=b.get("ADAM_EPS", 1e-8),
-            adam_eps_phys=b.get("ADAM_EPS_PHYS", 1e-15),
-            param_lr_factor=b.get("PARAM_LR_FACTOR", 1.0),
-            grad_clip_norm=b.get("GRAD_CLIP_NORM", 5.0),
-            param_clip_norm=b.get("PARAM_CLIP_NORM", 1.0),
-            use_roll_stress_bc=b.get("USE_ROLL_STRESS_BC", True),
-            w_roll_stress=b.get("W_ROLL_STRESS", 1.0),
-            w_data_1=b.get("W_DATA_1", b.get("W_DATA", 1.0)),
-            w_bc_1=b.get("W_BC_1", b.get("W_BC", 5.0)),
-            w_constitutive=b.get("W_CONSTITUTIVE", 1.0),
-            w_data_2=b.get("W_DATA_2", b.get("W_DATA", 20.0)),
-            w_bc_2=b.get("W_BC_2", b.get("W_BC", 5.0)),
-            w_momentum=b.get("W_MOMENTUM", 1.0),
-            w_drift=b.get("W_DRIFT", 0.0),
-            variance_eps=b.get("VARIANCE_EPS", 1e-4),
         )
 
 

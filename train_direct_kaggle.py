@@ -196,17 +196,19 @@ if str(BASE_DIR.parent) not in sys.path:
 from src.debug import test_random_points, debug_physics_magnitudes
 from src.physics import Physics, evaluate_final_losses, compute_l2_errors
 from src.train import CombinedModel, initialize_last_layer_zero, init_weights_xavier, train
-from src.utils import (
+from src.data import (
     load_data,
-    generate_all_diagnostics,
     build_dataset_tag,
     resolve_dataset_path,
     parse_dataset_metadata,
 )
+from src.plotting import generate_all_diagnostics
+import src.data
 import src.debug
+import src.io_utils
 import src.physics
+import src.plotting
 import src.train
-import src.utils
 
 # Risoluzione percorso dataset
 def find_dataset_file(param_tag, custom_arg=None):
@@ -295,7 +297,7 @@ global_log_path = OUTPUT_DIR / "train_log.txt"
 for k, v in list(globals().items()):
     if k.isupper():
         setattr(builtins, k, v)
-        for mod in [src.debug, src.physics, src.train, src.utils]:
+        for mod in [src.debug, src.physics, src.train, src.data, src.plotting, src.io_utils]:
             setattr(mod, k, v)
 
 # ============================================================================

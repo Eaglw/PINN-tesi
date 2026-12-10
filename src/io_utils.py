@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import builtins
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import socket
 import subprocess
@@ -13,7 +14,7 @@ import torch
 
 
 @contextmanager
-def tee_stdout_to_file(log_path: Optional[Path]):
+def print_stdout_to_file(log_path: Optional[Path]):
     """Mirror stdout prints to a log file cleanly for the active run."""
     if log_path is None:
         yield
@@ -152,6 +153,81 @@ def launch_tensorboard_server(log_dir: Path | str) -> None:
 
     print("[TensorBoard] Apertura del browser su http://localhost:6006 ...")
     webbrowser.open("http://localhost:6006")
+
+
+def _get_git_metadata() -> dict:
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        branch = subprocess.check_output(["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], text=True, stderr=subprocess.DEVNULL).strip())
+        return {"commit": commit, "branch": branch, "dirty": dirty}
+    except Exception:
+        return {"commit": "unknown", "branch": "unknown", "dirty": None}
+
+
+def save_run_config(cfg, data: dict, dest_path: Path) -> dict:
+    """Save complete run metadata (git commit, seed, epochs, domain bounds, weights, physics) to JSON."""
+    scaler = data.get("spatial_scaler")
+    meta = {
+        "git": _get_git_metadata(),
+        "profile": cfg.profile,
+        "device": str(cfg.device),
+        "seed": cfg.seed,
+        "dataset_path": str(cfg.dataset_path) if cfg.dataset_path else None,
+        "param_tag": cfg.param_tag,
+        "inverse_problem": cfg.inverse_problem,
+        "staged_training": cfg.staged_training,
+        "architecture": {"hidden_layers": cfg.hidden_layers, "activation": cfg.activation.__name__},
+        "epochs": {
+            "adam_phase1": cfg.adam_epochs_phase1,
+            "use_lbfgs_phase1": cfg.use_lbfgs_phase1,
+            "lbfgs_iters_phase1": cfg.lbfgs_iters_phase1,
+            "adam_phase2": cfg.adam_epochs_phase2,
+            "use_lbfgs_phase2": cfg.use_lbfgs_phase2,
+            "lbfgs_iters_phase2": cfg.lbfgs_iters_phase2,
+            "warmup_unlock_epoch": cfg.warmup_unlock_epoch,
+            "warmup_phase2_epochs": cfg.warmup_phase2_epochs,
+            "lbfgs_step_iters": cfg.lbfgs_step_iters,
+        },
+        "domain_bounds": scaler.to_dict() if scaler is not None else {"H_coord": data.get("H_coord")},
+        "sampling": data.get("sampling_info"),
+        "reference_scales": {
+            "H": data.get("H"),
+            "U_ref": data.get("U_ref"),
+            "p_scale": data.get("p_scale"),
+            "eta_0": cfg.eta_0,
+        },
+        "loss_weights": {
+            "w_data_1": cfg.w_data_1,
+            "w_bc_1": cfg.w_bc_1,
+            "w_constitutive": cfg.w_constitutive,
+            "w_data_2": cfg.w_data_2,
+            "w_bc_2": cfg.w_bc_2,
+            "w_momentum": cfg.w_momentum,
+            "w_drift": cfg.w_drift,
+            "use_roll_stress_bc": cfg.use_roll_stress_bc,
+            "w_roll_stress": cfg.w_roll_stress,
+            "variance_eps": cfg.variance_eps,
+        },
+        "physical_params": {
+            "lam_true": cfg.lam_true,
+            "mu_p_true": cfg.mu_p_true,
+            "mu_s_true": cfg.mu_s_true,
+            "alpha_true": cfg.alpha_true,
+            "eps_true": cfg.eps_true,
+            "rho": cfg.rho,
+            "ptt_form": cfg.ptt_form,
+            "guess_factor": cfg.guess_factor,
+            "guess_lam": cfg.guess_lam,
+            "guess_mu_p": cfg.guess_mu_p,
+            "guess_mu_s": cfg.guess_mu_s,
+            "guess_alpha": cfg.guess_alpha,
+            "guess_eps": cfg.guess_eps,
+        },
+    }
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return meta
 
 
 def update_inverse_benchmarks_database() -> None:
