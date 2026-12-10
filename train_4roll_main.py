@@ -19,7 +19,7 @@ except ImportError:
 from src.config import Config, setup_environment
 from src.data import load_data, parse_dataset_metadata, resolve_dataset_path
 from src.debug import debug_physics_magnitudes, test_random_points
-from src.io_utils import launch_tensorboard_server, tee_stdout_to_file, update_inverse_benchmarks_database
+from src.io_utils import launch_tensorboard_server, print_stdout_to_file, save_run_config, update_inverse_benchmarks_database
 from src.physics import Physics, compute_l2_errors, evaluate_final_losses
 from src.plotting import generate_all_diagnostics
 from src.train import CombinedModel, init_weights_xavier, initialize_last_layer_zero, train
@@ -64,6 +64,10 @@ def build_arg_parser(default_profile: str = "default") -> argparse.ArgumentParse
     p.add_argument("--center-coords", action="store_true", help="Center coordinates in [-1, 1] instead of [0, 1]")
     p.add_argument("--lbfgs-block", type=int, default=1, help="Iterations per L-BFGS step block (default 1)")
     p.add_argument("--blind-scale", action="store_true", help="Disable COMSOL-max output scaling")
+    p.add_argument("--roi-box", type=float, nargs=4, metavar=("X0", "X1", "Y0", "Y1"), default=None, help="Inner ROI rectangle in physical meters (default: roller centers -0.01 0.01 -0.01 0.01)")
+    p.add_argument("--no-roi", action="store_true", help="Disable ROI sampling and train on all mesh points")
+    p.add_argument("--roi-fraction", type=float, default=0.85, help="Fraction of interior points sampled inside roi-box (default 0.85)")
+    p.add_argument("--n-points", type=int, default=None, help="Optional total interior points to sample")
     return p
 
 
@@ -138,6 +142,12 @@ def parse_config(argv=None, default_profile: str = "default") -> Config:
     cfg.center_coords = args.center_coords
     cfg.lbfgs_step_iters = max(1, args.lbfgs_block)
     cfg.blind_scaling = args.blind_scale
+    if args.no_roi:
+        cfg.roi_box = None
+    elif args.roi_box is not None:
+        cfg.roi_box = tuple(args.roi_box)
+    cfg.roi_fraction = args.roi_fraction
+    cfg.n_interior_samples = args.n_points
 
     if args.dataset is not None and Path(args.dataset).is_file():
         cfg.dataset_path = Path(args.dataset)
@@ -267,6 +277,9 @@ def _save_metrics_and_archive(cfg: Config, params: dict, final_losses: dict, err
             dest_dir.mkdir(parents=True, exist_ok=True)
             f1_dest = dest_dir / f"checkpoint_inverso_fase1_{cfg.param_tag}_{f1_tag}.pth"
             shutil.copy2(f1_ckpt, f1_dest)
+            cfg_json = output_dir / "config.json"
+            if cfg_json.exists():
+                shutil.copy2(cfg_json, f1_dest.with_suffix(".json"))
             print(f"[Quality Gate: SUPERATO] Checkpoint archiviato in:\n  -> {f1_dest}")
         else:
             print(
@@ -280,11 +293,12 @@ def main(argv=None, default_profile: str = "default") -> None:
     device = setup_environment(cfg)
     output_dir = _build_output_dir(cfg)
 
-    with tee_stdout_to_file(output_dir / "train_log.txt"):
+    with print_stdout_to_file(output_dir / "train_log.txt"):
         print(f"Profile: {cfg.profile} | Device: {device} | Dtype: {torch.get_default_dtype()}")
         print(f"Dataset: {cfg.dataset_path}\nOutput:  {output_dir}\n{'=' * 60}")
 
         data = load_data(cfg)
+        save_run_config(cfg, data, output_dir / "config.json")
         model = CombinedModel(
             p_scale=data["p_scale"],
             tau_scale=data["tau_scale_vec"],
@@ -306,6 +320,7 @@ def main(argv=None, default_profile: str = "default") -> None:
             tau_scale=data["tau_scale_vec"],
             p_scale=data["p_scale"],
             cfg=cfg,
+            spatial_scaler=data.get("spatial_scaler"),
         ).to(device)
 
         if cfg.transfer_ckpt_path is not None:

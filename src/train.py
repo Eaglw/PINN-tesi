@@ -46,7 +46,7 @@ class CombinedModel(nn.Module):
         cfg: Optional[Config] = None,
     ):
         super().__init__()
-        cfg = cfg or Config.from_builtins()
+        cfg = cfg or Config()
         hl = list(hidden_layers if hidden_layers is not None else cfg.hidden_layers)
         act = activation if activation is not None else cfg.activation
 
@@ -466,14 +466,17 @@ def _run_adam_phase(
     print(f"\n{'=' * 60}\nFASE {phase} ADAM ({title}): {total_epochs} epoche\n{'=' * 60}")
 
     convert_to_fp32(model, physics, data)
-    xy_all, uv_all, var_w, bc_data = data["coords"], data["uv_data"], data["var_weights"], data["boundary_groups"]
+    xy_all = data.get("train_coords", data["coords"])
+    uv_all = data.get("train_uv_data", data["uv_data"])
+    var_w, bc_data = data["var_weights"], data["boundary_groups"]
     model.zero_grad(set_to_none=True)
 
     if phase == 2:
-        if u_ckpt_cache is None:
+        if u_ckpt_cache is None and cfg.w_drift > 0.0:
             u_ckpt_cache, v_ckpt_cache = compute_velocity_cache(model, physics, xy_all)
-        u_ckpt_cache = u_ckpt_cache.float()
-        v_ckpt_cache = v_ckpt_cache.float()
+        if u_ckpt_cache is not None:
+            u_ckpt_cache = u_ckpt_cache.float()
+            v_ckpt_cache = v_ckpt_cache.float()
         try:
             from src.debug import diagnose_identifiability
 
@@ -694,7 +697,9 @@ def _run_lbfgs_phase(
     print(f"\n{'=' * 60}\nFASE L-BFGS {phase} ({title}): {total_iters} iterazioni (FP64)\n{'=' * 60}")
 
     convert_to_fp64(model, physics, data)
-    xy_all, uv_all, var_w, bc_data = data["coords"], data["uv_data"], data["var_weights"], data["boundary_groups"]
+    xy_all = data.get("train_coords", data["coords"])
+    uv_all = data.get("train_uv_data", data["uv_data"])
+    var_w, bc_data = data["var_weights"], data["boundary_groups"]
     model.zero_grad(set_to_none=True)
 
     if phase == 2 and u_ckpt_cache is not None:
@@ -835,7 +840,7 @@ def train(
     tb_writer=None,
 ) -> SimpleHistory:
     """Full staged training pipeline: Adam F1 (FP32) -> L-BFGS F1 (FP64) -> Adam F2 (FP32) -> L-BFGS F2 (FP64)."""
-    cfg = cfg or Config.from_builtins()
+    cfg = cfg or Config()
     if torch.cuda.is_available():
         torch.backends.cuda.matmul.allow_tf32 = False
         torch.backends.cudnn.allow_tf32 = False
@@ -911,8 +916,8 @@ def train(
             tb_writer=tb_writer,
             best_l2_p=best_l2_p,
         )
-        if end_adam2 > end_lbfgs1 or iters_ph2 > 0:
-            u_ckpt_cache, v_ckpt_cache = compute_velocity_cache(model, physics, data["coords"])
+        if cfg.w_drift > 0.0 and (end_adam2 > end_lbfgs1 or iters_ph2 > 0):
+            u_ckpt_cache, v_ckpt_cache = compute_velocity_cache(model, physics, data.get("train_coords", data["coords"]))
             print("  [Checkpoint Reologico] Cache cinematica per soft anti-drift loss inizializzata.")
         start_epoch = end_lbfgs1
 

@@ -70,14 +70,17 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 
 # Import dai moduli di progetto
+import src.data
 import src.debug
+import src.io_utils
 import src.physics
+import src.plotting
 import src.train
-import src.utils
 
-from src.train import CombinedModel, SimpleHistory
+from src.train import CombinedModel
 from src.physics import Physics, evaluate_final_losses, compute_l2_errors
-from src.utils import load_data, generate_all_diagnostics
+from src.data import load_data
+from src.plotting import SimpleHistory, generate_all_diagnostics
 
 # Setup PyTorch
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -237,7 +240,7 @@ def inject_global_constants(dataset_path):
     }
     for k, v in constants.items():
         setattr(builtins, k, v)
-        for mod in [src.debug, src.physics, src.train, src.utils]:
+        for mod in [src.debug, src.physics, src.train, src.data, src.plotting, src.io_utils]:
             setattr(mod, k, v)
 
 

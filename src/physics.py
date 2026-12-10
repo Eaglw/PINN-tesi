@@ -43,14 +43,17 @@ class Physics(nn.Module):
         eta_0: Optional[float] = None,
         ptt_form: Optional[str] = None,
         cfg: Optional[Config] = None,
+        spatial_scaler=None,
     ):
         super().__init__()
-        cfg = cfg or Config.from_builtins()
+        cfg = cfg or Config()
         device = cfg.device
 
         self.U_ref = U_ref
         self.H_ref = H_ref
         self.H_coord = H_coord
+        gs = spatial_scaler.grad_scale(H_ref) if spatial_scaler is not None else [H_ref / H_coord, H_ref / H_coord]
+        self.register_buffer("grad_scale", torch.tensor(gs, device=device, dtype=torch.float32).view(1, 2))
         self.var_weights = var_weights
         self.inverse_mode = inverse_mode
         self.p_scale = p_scale
@@ -188,29 +191,18 @@ class Physics(nn.Module):
         raw = self._raw_mu_s_phase2 if self.use_mu_tot_param else self._raw_mu_s
         return [raw] if isinstance(raw, nn.Parameter) else []
 
-    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
-        raw_beta_key = prefix + "_raw_beta"
-        raw_mup_key = prefix + "_raw_mu_p"
-        if raw_beta_key in state_dict and raw_mup_key not in state_dict:
-            raw_beta = state_dict.pop(raw_beta_key)
-            beta_val = 0.99 * torch.sigmoid(raw_beta)
-            mu_s_val = self.guess_mu_s * torch.exp(state_dict.get(prefix + "_raw_mu_s", torch.zeros(1)))
-            mu_p_val = mu_s_val * (1.0 - beta_val) / (beta_val + 1e-12)
-            state_dict[raw_mup_key] = torch.log(mu_p_val / self.guess_mu_p)
-        super()._load_from_state_dict(state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs)
-
     def _grad(self, y: torch.Tensor, x: torch.Tensor, create_graph: bool = True, retain_graph: bool = True) -> torch.Tensor:
         return (
             torch.autograd.grad(y, x, grad_outputs=torch.ones_like(y), create_graph=create_graph, retain_graph=retain_graph)[0]
-            * (self.H_ref / self.H_coord)
+            * self.grad_scale
         )
 
     def get_velocity(self, model, x: torch.Tensor, create_graph: bool = True):
         if not x.requires_grad:
             x = x.clone().requires_grad_(True)
         psi = model.model_psi(x) * (self.H_coord / self.H_ref)
-        p = model.pressure(x) if hasattr(model, "pressure") else (model.model_p(x) * model.p_scale)
-        tau = model.tau(x) if hasattr(model, "tau") else (model.model_tau(x) * model.tau_scale)
+        p = model.pressure(x)
+        tau = model.tau(x)
         grad_psi = self._grad(psi, x, create_graph=create_graph)
         u, v = grad_psi[:, 1:2], -grad_psi[:, 0:1]
         return u, v, p, tau
@@ -419,7 +411,7 @@ class Physics(nn.Module):
 
 def evaluate_final_losses(model, physics: Physics, data: dict, cfg: Optional[Config] = None, chunk_size: int = 2000) -> dict:
     """Evaluate chunked final losses across the full domain."""
-    cfg = cfg or Config.from_builtins()
+    cfg = cfg or Config()
     model.eval()
     _dtype = next(model.parameters()).dtype
     _cast = lambda v: v.to(_dtype) if torch.is_tensor(v) else v
@@ -430,7 +422,6 @@ def evaluate_final_losses(model, physics: Physics, data: dict, cfg: Optional[Con
     bc_data_typed = {
         gname: {
             "xy": _cast(gd["xy"]),
-            "norm": _cast(gd["norm"]),
             "fields": {k: _cast(v) for k, v in gd["fields"].items()},
         }
         for gname, gd in data["boundary_groups"].items()

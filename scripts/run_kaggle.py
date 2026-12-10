@@ -48,7 +48,7 @@ def resolve_target_dataset(train_args: list[str], explicit_dataset: str | None) 
     mesh_tag = "12k"
     ptt_form = "linear"
 
-    from src.utils import build_dataset_tag, parse_dataset_metadata, resolve_dataset_path
+    from src.data import build_dataset_tag, parse_dataset_metadata, resolve_dataset_path
 
     i = 0
     while i < len(train_args):
@@ -100,20 +100,8 @@ def resolve_target_dataset(train_args: list[str], explicit_dataset: str | None) 
         else:
             i += 1
 
-    import builtins
-    builtins.PTT_FORM = ptt_form
     param_tag = build_dataset_tag(lam_true, mu_p_true, mu_s_true, alpha_true, eps_true, mesh_tag)
-    resolved = Path(resolve_dataset_path(REPO_ROOT / "Datasets" / "4roll" / "Datasets", param_tag))
-
-    geom_candidates = [
-        REPO_ROOT / "Datasets" / "4roll" / "Geom" / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-        REPO_ROOT / "Datasets" / "4roll" / "Datasets" / "Geom" / f"4_roll_mill_geom_{mesh_tag}.mphtxt",
-        REPO_ROOT / "Datasets" / "4roll" / "Geom" / "4_roll_mill_geom_125k.mphtxt",
-    ]
-    geom_path = next((p for p in geom_candidates if p.exists()), None)
-    if geom_path is None:
-        raise FileNotFoundError(f"Matching .mphtxt geometry file not found for mesh_tag={mesh_tag}")
-    return resolved, geom_path
+    return Path(resolve_dataset_path(REPO_ROOT / "Datasets" / "4roll" / "Datasets", param_tag))
 
 
 def get_kaggle_env() -> dict:
@@ -165,8 +153,6 @@ def make_kaggle_script(
     train_args: list[str],
     dataset_rel_path: str,
     dataset_url: str,
-    geom_rel_path: str,
-    geom_url: str,
 ) -> str:
     args_json = json.dumps(train_args)
     return f"""import base64
@@ -188,12 +174,11 @@ BUNDLE_B64 = {bundle_b64!r}
 with tarfile.open(fileobj=io.BytesIO(base64.b64decode(BUNDLE_B64)), mode="r:gz") as tar:
     tar.extractall(WORK_DIR)
 
-for rel_p, url in [({dataset_rel_path!r}, {dataset_url!r}), ({geom_rel_path!r}, {geom_url!r})]:
-    dest = WORK_DIR / rel_p
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    print("[KAGGLE] Downloading:", url, flush=True)
-    urllib.request.urlretrieve(url, dest)
-    print(f"[KAGGLE] Ready: {{dest.name}} ({{dest.stat().st_size / 1024:.1f}} KB)", flush=True)
+dest = WORK_DIR / {dataset_rel_path!r}
+dest.parent.mkdir(parents=True, exist_ok=True)
+print("[KAGGLE] Downloading:", {dataset_url!r}, flush=True)
+urllib.request.urlretrieve({dataset_url!r}, dest)
+print(f"[KAGGLE] Ready: {{dest.name}} ({{dest.stat().st_size / 1024:.1f}} KB)", flush=True)
 
 meta = {{
     "torch_version": torch.__version__,
@@ -272,7 +257,7 @@ def main() -> int:
     env = get_kaggle_env()
     username = args.username or detect_username(env)
     kernel_ref = f"{username}/{args.slug}"
-    dataset_path, geom_path = resolve_target_dataset(train_args, args.dataset_file)
+    dataset_path = resolve_target_dataset(train_args, args.dataset_file)
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     local_out_dir = Path(args.out_dir) / f"kaggle-{args.slug}-{ts}"
@@ -280,10 +265,8 @@ def main() -> int:
 
     rel_ds = dataset_path.relative_to(REPO_ROOT).as_posix()
     dataset_url = f"https://raw.githubusercontent.com/Eaglw/PINN-tesi/main/{rel_ds}"
-    rel_geom = geom_path.relative_to(REPO_ROOT).as_posix()
-    geom_url = f"https://raw.githubusercontent.com/Eaglw/PINN-tesi/main/{rel_geom}"
     bundle_b64, size_kb = build_code_bundle_b64(args.script)
-    print(f"[kaggle-runner] Kernel: {kernel_ref} | GPU: {not args.no_gpu} | Code bundle: {size_kb:.1f} KB | Dataset: {dataset_path.name} + {geom_path.name}")
+    print(f"[kaggle-runner] Kernel: {kernel_ref} | GPU: {not args.no_gpu} | Code bundle: {size_kb:.1f} KB | Dataset: {dataset_path.name}")
 
     with tempfile.TemporaryDirectory(prefix="kaggle_pinn_") as tmpdir:
         tmp = Path(tmpdir)
@@ -304,7 +287,7 @@ def main() -> int:
         }
         (tmp / "kernel-metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         (tmp / "run_kernel.py").write_text(
-            make_kaggle_script(bundle_b64, args.script, train_args, rel_ds, dataset_url, rel_geom, geom_url),
+            make_kaggle_script(bundle_b64, args.script, train_args, rel_ds, dataset_url),
             encoding="utf-8",
         )
 
